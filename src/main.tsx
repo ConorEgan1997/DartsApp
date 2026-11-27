@@ -1,0 +1,28 @@
+import React from 'react';
+import ReactDOM from 'react-dom/client';
+import { HashRouter, Route, Routes } from 'react-router-dom';
+import './index.css';
+import { Providers } from './components/ui';
+import Home from './pages/Home';
+import CreateTournament from './pages/CreateTournament';
+import TournamentLayout from './pages/TournamentLayout';
+import Scorer from './pages/Scorer';
+import Players, { PlayerProfile } from './pages/Players';
+
+ReactDOM.createRoot(document.getElementById('root')!).render(
+  <React.StrictMode>
+    <Providers>
+      <HashRouter>
+        <Routes>
+          <Route path="/" element={<Home />} />
+          <Route path="/new" element={<CreateTournament />} />
+          <Route path="/join/:code" element={<Home />} />
+          <Route path="/players" element={<Players />} />
+          <Route path="/players/:pid" element={<PlayerProfile />} />
+          <Route path="/t/:id/match/:mid" element={<Scorer />} />
+          <Route path="/t/:id/*" element={<TournamentLayout />} />
+        </Routes>
+      </HashRouter>
+    </Providers>
+  </React.StrictMode>,
+);

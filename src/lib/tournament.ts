@@ -1,0 +1,294 @@
+// Tournament logic: group distribution, round-robin fixtures, league tables,
+// tie-breaks, qualification and knockout bracket generation/progression.
+import type { Group, Match, Stage, TieBreaker, TournamentConfig, TournamentData, TournamentPlayer } from './types';
+
+export const uid = (): string => crypto.randomUUID();
+export const groupName = (i: number) => 'Group ' + String.fromCharCode(65 + i);
+export const groupLetter = (g: Group) => g.name.replace(/^Group\s+/i, '');
+
+export const defaultConfig = (): TournamentConfig => ({
+  startScore: 501,
+  outRule: 'double',
+  numGroups: 4,
+  playersPerGroup: 3,
+  qualifiersPerGroup: 2,
+  pointsWin: 2,
+  pointsLoss: 0,
+  tieBreakers: ['legDiff', 'legsFor', 'h2h'],
+  lengths: { group: 3, R16: 5, QF: 5, SF: 7, F: 9, '3P': 5, plate: 3 },
+  alternateStart: true,
+  decidingLegBullUp: false,
+  thirdPlace: false,
+  plate: false,
+  seedingMethod: 'serpentine',
+});
+
+/** Distribute seeded player ids into groups. Serpentine: A B C D D C B A ... */
+export function distribute(seeded: string[], numGroups: number, method: 'serpentine' | 'straight'): string[][] {
+  const out: string[][] = Array.from({ length: numGroups }, () => []);
+  seeded.forEach((p, i) => {
+    const row = Math.floor(i / numGroups);
+    let g = i % numGroups;
+    if (method === 'serpentine' && row % 2 === 1) g = numGroups - 1 - g;
+    out[g].push(p);
+  });
+  return out;
+}
+
+/** Round-robin rounds using the circle method. Returns rounds of [a, b] pairs. */
+export function roundRobin(ids: string[]): [string, string][][] {
+  const list: (string | null)[] = [...ids];
+  if (list.length % 2) list.push(null);
+  const n = list.length;
+  const rounds: [string, string][][] = [];
+  for (let r = 0; r < n - 1; r++) {
+    const round: [string, string][] = [];
+    for (let i = 0; i < n / 2; i++) {
+      const a = list[i], b = list[n - 1 - i];
+      if (a && b) round.push(r % 2 === 0 ? [a, b] : [b, a]);
+    }
+    rounds.push(round);
+    list.splice(1, 0, list.pop()!); // rotate all but first
+  }
+  return rounds;
+}
+
+/** Build group fixtures for every group, interleaved round by round so boards stay busy. */
+export function buildGroupFixtures(tournamentId: string, groups: Group[], entrants: TournamentPlayer[], bestOf: number): Match[] {
+  const perGroup = groups
+    .sort((a, b) => a.position - b.position)
+    .map((g) => ({ g, rounds: roundRobin(entrants.filter((e) => e.group_id === g.id).sort((a, b) => a.group_pos - b.group_pos).map((e) => e.player_id)) }));
+  const maxRounds = Math.max(0, ...perGroup.map((x) => x.rounds.length));
+  const matches: Match[] = [];
+  let order = 1;
+  for (let r = 0; r < maxRounds; r++)
+    for (const { g, rounds } of perGroup)
+      (rounds[r] ?? []).forEach(([a, b], slot) =>
+        matches.push(blankMatch({ tournament_id: tournamentId, stage: 'group', round: 'G', round_index: r, slot, group_id: g.id, player1_id: a, player2_id: b, best_of: bestOf, order_no: order++ })));
+  return matches;
+}
+
+export function blankMatch(p: Partial<Match> & Pick<Match, 'tournament_id' | 'stage' | 'round' | 'best_of'>): Match {
+  return {
+    id: uid(), round_index: 0, slot: 0, group_id: null, player1_id: null, player2_id: null,
+    status: 'pending', bull_up_winner_id: null, bull_up_skipped: false, winner_id: null,
+    p1_legs: 0, p2_legs: 0, board: null, order_no: 0, started_at: null, completed_at: null, ...p,
+  };
+}
+
+// ---- league tables ---------------------------------------------------------
+export interface TableRow {
+  playerId: string; played: number; won: number; lost: number;
+  legsFor: number; legsAgainst: number; legDiff: number; points: number;
+  position: number; tied: boolean; // tied = unresolved by tie-breakers -> playoff needed
+}
+
+export function groupTable(groupId: string, data: Pick<TournamentData, 'entrants' | 'matches'>, cfg: TournamentConfig): TableRow[] {
+  const ids = data.entrants.filter((e) => e.group_id === groupId).sort((a, b) => a.group_pos - b.group_pos).map((e) => e.player_id);
+  const ms = data.matches.filter((m) => m.stage === 'group' && m.group_id === groupId && m.status === 'complete');
+  const rows = new Map<string, TableRow>(ids.map((id) => [id, { playerId: id, played: 0, won: 0, lost: 0, legsFor: 0, legsAgainst: 0, legDiff: 0, points: 0, position: 0, tied: false }]));
+  for (const m of ms) {
+    const a = rows.get(m.player1_id!), b = rows.get(m.player2_id!);
+    if (!a || !b) continue;
+    a.played++; b.played++;
+    a.legsFor += m.p1_legs; a.legsAgainst += m.p2_legs;
+    b.legsFor += m.p2_legs; b.legsAgainst += m.p1_legs;
+    const aWon = m.winner_id === m.player1_id;
+    (aWon ? a : b).won++; (aWon ? b : a).lost++;
+    (aWon ? a : b).points += cfg.pointsWin; (aWon ? b : a).points += cfg.pointsLoss;
+  }
+  for (const r of rows.values()) r.legDiff = r.legsFor - r.legsAgainst;
+
+  const h2hPoints = (pid: string, among: string[]) => ms
+    .filter((m) => among.includes(m.player1_id!) && among.includes(m.player2_id!) && m.winner_id === pid).length;
+
+  const key = (r: TableRow, tb: TieBreaker, among: string[]) =>
+    tb === 'points' ? r.points : tb === 'legDiff' ? r.legDiff : tb === 'legsFor' ? r.legsFor : h2hPoints(r.playerId, among);
+
+  // Sort by points, then resolve ties group-by-group using the configured breakers in order.
+  const order: TieBreaker[] = ['points', ...cfg.tieBreakers.filter((t) => t !== 'points')];
+  const rank = (list: TableRow[], level: number): TableRow[][] => {
+    if (list.length <= 1 || level >= order.length) return [list];
+    const among = list.map((r) => r.playerId);
+    const buckets = new Map<number, TableRow[]>();
+    for (const r of list) { const k = key(r, order[level], among); if (!buckets.has(k)) buckets.set(k, []); buckets.get(k)!.push(r); }
+    return [...buckets.entries()].sort((x, y) => y[0] - x[0]).flatMap(([, b]) => rank(b, level + 1));
+  };
+  const tiers = rank([...rows.values()], 0);
+  const sorted: TableRow[] = [];
+  for (const tier of tiers) {
+    tier.sort((a, b) => ids.indexOf(a.playerId) - ids.indexOf(b.playerId));
+    for (const r of tier) { r.tied = tier.length > 1 && r.played > 0; sorted.push(r); }
+  }
+  // Admin override (e.g. after a deciding playoff) replaces the computed order.
+  const ov = cfg.groupOrderOverride?.[groupId];
+  if (ov && ov.length) {
+    sorted.sort((a, b) => ov.indexOf(a.playerId) - ov.indexOf(b.playerId));
+    sorted.forEach((r) => (r.tied = false));
+  }
+  sorted.forEach((r, i) => (r.position = i + 1));
+  return sorted;
+}
+
+export const groupStageComplete = (data: Pick<TournamentData, 'matches'>) => {
+  const g = data.matches.filter((m) => m.stage === 'group');
+  return g.length > 0 && g.every((m) => m.status === 'complete');
+};
+
+// ---- knockout --------------------------------------------------------------
+export function roundName(size: number): string {
+  // size = number of players in that round
+  if (size === 2) return 'F';
+  if (size === 4) return 'SF';
+  if (size === 8) return 'QF';
+  return 'R' + size;
+}
+export const ROUND_LABEL: Record<string, string> = { F: 'Final', SF: 'Semi-finals', QF: 'Quarter-finals', '3P': 'Third-place playoff', G: 'Group' };
+export const roundLabel = (r: string) => ROUND_LABEL[r] ?? `Last ${r.slice(1)}`;
+
+/** Standard seeded bracket order, e.g. 8 -> [1,8,4,5,2,7,3,6]. */
+export function bracketOrder(size: number): number[] {
+  let order = [1, 2];
+  while (order.length < size) {
+    const n = order.length * 2 + 1;
+    order = order.flatMap((s) => [s, n - s]);
+  }
+  return order;
+}
+
+export interface Entrant { playerId: string; group: string; rank: number }
+
+/** Seed qualifiers: all group winners first, then runners-up (reverse group order) etc. */
+export function seedQualifiers(groupResults: { group: string; order: string[] }[], from: number, count: number): Entrant[] {
+  const out: Entrant[] = [];
+  for (let r = from; r < from + count; r++) {
+    const row = groupResults.filter((g) => g.order[r]).map((g) => ({ playerId: g.order[r], group: g.group, rank: r + 1 }));
+    out.push(...(r % 2 === 1 ? row.reverse() : row));
+  }
+  return out;
+}
+
+/** First-round pairings with byes for top seeds; avoids same-group first-round meetings when possible. */
+export function firstRoundPairs(entrants: Entrant[]): { size: number; pairs: [Entrant | null, Entrant | null][] } {
+  let size = 2;
+  while (size < entrants.length) size *= 2;
+  const order = bracketOrder(size);
+  const pairs: [Entrant | null, Entrant | null][] = [];
+  for (let i = 0; i < order.length; i += 2) pairs.push([entrants[order[i] - 1] ?? null, entrants[order[i + 1] - 1] ?? null]);
+  const clash = (p: [Entrant | null, Entrant | null]) => !!p[0] && !!p[1] && p[0].group === p[1].group;
+  for (let i = 0; i < pairs.length; i++) {
+    if (!clash(pairs[i])) continue;
+    for (let j = 0; j < pairs.length; j++) {
+      if (i === j || !pairs[j][1]) continue;
+      const a: [Entrant | null, Entrant | null] = [pairs[i][0], pairs[j][1]];
+      const b: [Entrant | null, Entrant | null] = [pairs[j][0], pairs[i][1]];
+      if (!clash(a) && !clash(b)) { const t = pairs[i][1]; pairs[i][1] = pairs[j][1]; pairs[j][1] = t; break; }
+    }
+  }
+  return { size, pairs };
+}
+
+/** Create every match of a knockout bracket. Later rounds start empty and fill as winners progress. */
+export function buildBracket(tournamentId: string, stage: Stage, entrants: Entrant[], cfg: TournamentConfig, startOrder: number): Match[] {
+  if (entrants.length < 2) return [];
+  const { size, pairs } = firstRoundPairs(entrants);
+  const matches: Match[] = [];
+  let order = startOrder;
+  const lengthFor = (round: string) => (stage === 'plate' ? cfg.lengths.plate : cfg.lengths[round] ?? cfg.lengths.QF);
+  let roundSize = size, ri = 0;
+  while (roundSize >= 2) {
+    const round = roundName(roundSize);
+    for (let slot = 0; slot < roundSize / 2; slot++) {
+      const m = blankMatch({ tournament_id: tournamentId, stage, round, round_index: ri, slot, best_of: lengthFor(round), order_no: order++ });
+      if (ri === 0) { m.player1_id = pairs[slot][0]?.playerId ?? null; m.player2_id = pairs[slot][1]?.playerId ?? null; }
+      matches.push(m);
+    }
+    roundSize /= 2; ri++;
+  }
+  if (stage === 'ko' && cfg.thirdPlace && size >= 4)
+    matches.push(blankMatch({ tournament_id: tournamentId, stage, round: '3P', round_index: ri - 1, slot: 1, best_of: cfg.lengths['3P'], order_no: order++ }));
+  return matches;
+}
+
+/** True when a first-round slot is a bye (one player, the other side permanently empty). */
+export const isBye = (m: Match, all: Match[]) => {
+  if (m.round_index !== 0 || m.round === '3P') return false;
+  return (!!m.player1_id) !== (!!m.player2_id) && m.status !== 'complete';
+};
+
+/**
+ * Work out what should change after results: byes auto-advance, winners fill the next
+ * round, semi-final losers fill the third-place playoff. Returns patches to apply.
+ */
+export function progressBracket(matches: Match[]): { id: string; patch: Partial<Match> }[] {
+  const patches: { id: string; patch: Partial<Match> }[] = [];
+  const work = matches.map((m) => ({ ...m }));
+  const now = new Date().toISOString();
+  for (const stage of ['ko', 'plate'] as Stage[]) {
+    const ms = work.filter((m) => m.stage === stage && m.round !== '3P');
+    if (!ms.length) continue;
+    const at = (ri: number, slot: number) => ms.find((m) => m.round_index === ri && m.slot === slot);
+    const set = (m: Match, patch: Partial<Match>) => {
+      Object.assign(m, patch);
+      const existing = patches.find((p) => p.id === m.id);
+      if (existing) Object.assign(existing.patch, patch); else patches.push({ id: m.id, patch: { ...patch } });
+    };
+    // byes
+    for (const m of ms.filter((m) => m.round_index === 0 && m.status !== 'complete')) {
+      const one = m.player1_id ?? m.player2_id;
+      if (one && !(m.player1_id && m.player2_id)) set(m, { status: 'complete', winner_id: one, completed_at: now });
+    }
+    const maxRi = Math.max(...ms.map((m) => m.round_index));
+    for (let ri = 0; ri < maxRi; ri++) {
+      for (const m of ms.filter((x) => x.round_index === ri)) {
+        const next = at(ri + 1, Math.floor(m.slot / 2));
+        if (!next || next.status !== 'pending') continue;
+        const key = m.slot % 2 === 0 ? 'player1_id' : 'player2_id';
+        const want = m.status === 'complete' ? m.winner_id : null;
+        if (next[key] !== want) set(next, { [key]: want } as Partial<Match>);
+      }
+    }
+    const third = work.find((m) => m.stage === stage && m.round === '3P');
+    if (third && third.status === 'pending') {
+      const sfs = ms.filter((m) => m.round === 'SF').sort((a, b) => a.slot - b.slot);
+      const loser = (m?: Match) => (m && m.status === 'complete' && m.player1_id && m.player2_id ? (m.winner_id === m.player1_id ? m.player2_id : m.player1_id) : null);
+      const l1 = loser(sfs[0]), l2 = loser(sfs[1]);
+      if (third.player1_id !== l1 || third.player2_id !== l2) set(third, { player1_id: l1, player2_id: l2 });
+    }
+  }
+  return patches;
+}
+
+/** Group standings in the form used for seeding the knockout. */
+export function groupResults(data: TournamentData) {
+  return [...data.groups].sort((a, b) => a.position - b.position).map((g) => ({
+    group: groupLetter(g),
+    order: groupTable(g.id, data, data.tournament.config).map((r) => r.playerId),
+  }));
+}
+
+export function buildKnockout(data: TournamentData): Match[] {
+  const cfg = data.tournament.config;
+  const res = groupResults(data);
+  const startOrder = Math.max(0, ...data.matches.map((m) => m.order_no)) + 1;
+  const main = buildBracket(data.tournament.id, 'ko', seedQualifiers(res, 0, cfg.qualifiersPerGroup), cfg, startOrder);
+  let plate: Match[] = [];
+  if (cfg.plate) {
+    const maxSize = Math.max(...res.map((r) => r.order.length));
+    plate = buildBracket(data.tournament.id, 'plate', seedQualifiers(res, cfg.qualifiersPerGroup, maxSize - cfg.qualifiersPerGroup), cfg, startOrder + main.length);
+  }
+  return [...main, ...plate];
+}
+
+export const finalMatch = (matches: Match[], stage: Stage = 'ko') => {
+  const ms = matches.filter((m) => m.stage === stage && m.round !== '3P');
+  if (!ms.length) return undefined;
+  const maxRi = Math.max(...ms.map((m) => m.round_index));
+  return ms.find((m) => m.round_index === maxRi);
+};
+
+export function generateCode(len = 6) {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = crypto.getRandomValues(new Uint8Array(len));
+  return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
+}

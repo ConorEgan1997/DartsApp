@@ -1,0 +1,18 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html, body, #root { min-height: 100%; }
+body { font-family: Inter, system-ui, sans-serif; -webkit-tap-highlight-color: transparent; overscroll-behavior-y: none; }
+.font-display { font-family: "Barlow Condensed", system-ui, sans-serif; }
+.tabular { font-variant-numeric: tabular-nums; }
+.board-bg {
+  background:
+    radial-gradient(ellipse at top, rgba(34,197,94,0.10), transparent 60%),
+    #07090a;
+}
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { scrollbar-width: none; }
+.safe-bottom { padding-bottom: max(0.5rem, env(safe-area-inset-bottom)); }
+@keyframes pop { 0% { transform: scale(.9); opacity: 0 } 100% { transform: scale(1); opacity: 1 } }
+.animate-pop { animation: pop .18s ease-out; }

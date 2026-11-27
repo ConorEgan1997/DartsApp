@@ -1,0 +1,125 @@
+// Domain types. Rows mirror the Postgres tables in supabase/migrations.
+
+export type OutRule = 'double' | 'straight' | 'master';
+export type TieBreaker = 'points' | 'legDiff' | 'legsFor' | 'h2h';
+export type Role = 'scorer' | 'admin';
+
+/** A single dart. s = segment (0 miss, 1-20, 25 bull). m = multiplier (bull: 1 = 25, 2 = 50). */
+export interface Dart { s: number; m: 1 | 2 | 3 }
+
+export interface StageLengths {
+  group: number;
+  R64?: number; R32?: number; R16?: number;
+  QF: number; SF: number; F: number;
+  '3P': number;
+  plate: number;
+  [round: string]: number | undefined;
+}
+
+export interface TournamentConfig {
+  startScore: number;            // 301 / 501 / 701 or custom
+  outRule: OutRule;
+  numGroups: number;
+  playersPerGroup: number;
+  qualifiersPerGroup: number;
+  pointsWin: number;             // 2 or 3
+  pointsLoss: number;            // normally 0
+  tieBreakers: TieBreaker[];     // applied in order after points
+  lengths: StageLengths;         // best-of legs per stage
+  alternateStart: boolean;       // starting player alternates each leg
+  decidingLegBullUp: boolean;    // extra bull-up for a deciding leg
+  thirdPlace: boolean;
+  plate: boolean;                // plate knockout for non-qualifiers
+  seedingMethod: 'serpentine' | 'straight';
+  /** Admin overrides of final group order: groupId -> ordered player ids */
+  groupOrderOverride?: Record<string, string[]>;
+}
+
+export type TournamentStatus = 'setup' | 'groups' | 'knockout' | 'complete';
+
+export interface Tournament {
+  id: string;
+  name: string;
+  code: string;
+  status: TournamentStatus;
+  config: TournamentConfig;
+  winner_id: string | null;
+  created_at: string;
+}
+
+export interface Player { id: string; name: string; created_at?: string }
+
+export interface Group { id: string; tournament_id: string; name: string; position: number }
+
+export interface TournamentPlayer {
+  tournament_id: string;
+  player_id: string;
+  seed: number;          // seeding order (1 = top)
+  group_id: string | null;
+  group_pos: number;     // order within group
+}
+
+export type Stage = 'group' | 'ko' | 'plate';
+export type MatchStatus = 'pending' | 'live' | 'complete';
+
+export interface Match {
+  id: string;
+  tournament_id: string;
+  stage: Stage;
+  round: string;           // 'G' for group, else 'R16' | 'QF' | 'SF' | 'F' | '3P'
+  round_index: number;     // 0 = first knockout round; group: fixture round
+  slot: number;            // position within round
+  group_id: string | null;
+  player1_id: string | null;
+  player2_id: string | null;
+  best_of: number;
+  status: MatchStatus;
+  bull_up_winner_id: string | null;
+  bull_up_skipped: boolean;
+  winner_id: string | null;
+  p1_legs: number;
+  p2_legs: number;
+  board: string | null;
+  order_no: number;
+  started_at: string | null;
+  completed_at: string | null;
+}
+
+/** Records who started a leg when it was decided by a fresh bull-up (deciding leg). */
+export interface LegRow {
+  id: string;
+  match_id: string;
+  tournament_id: string;
+  leg_no: number;
+  starter_id: string;
+}
+
+export interface Visit {
+  id: string;
+  match_id: string;
+  tournament_id: string;
+  leg_no: number;
+  seq: number;            // order within the leg
+  player_id: string;
+  /** Individual darts if entered dart-by-dart, otherwise null */
+  darts: Dart[] | null;
+  /** Visit total when entered as a total (ignored when darts given) */
+  total: number;
+  /** Darts used when a total-entry visit checks out (1-3), else 3 */
+  darts_used: number;
+  /** Darts thrown at a finishing double (total-entry mode only) */
+  dbl_attempts: number;
+  /** Bust declared on total entry (e.g. finished on a single) */
+  bust?: boolean;
+  created_at?: string;
+}
+
+export interface TournamentData {
+  tournament: Tournament;
+  players: Player[];
+  groups: Group[];
+  entrants: TournamentPlayer[];
+  matches: Match[];
+  legs: LegRow[];
+  visits: Visit[];
+}

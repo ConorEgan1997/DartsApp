@@ -1,0 +1,85 @@
+import { useEffect, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { backend, memberships } from '../lib/backend';
+import { Button, Card, Field, Input, Pill, SectionTitle } from '../components/ui';
+import { Logo } from '../components/Logo';
+
+export default function Home() {
+  const nav = useNavigate();
+  const params = useParams();
+  const [code, setCode] = useState(params.code ?? '');
+  const [pin, setPin] = useState('');
+  const [showPin, setShowPin] = useState(false);
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const mine = memberships.list();
+
+  useEffect(() => { backend.init().catch((e) => setErr(e.message)); }, []);
+
+  const join = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErr(''); setBusy(true);
+    try {
+      await backend.init();
+      const m = await backend.join(code.trim().toUpperCase(), showPin ? pin : undefined);
+      memberships.save(m);
+      nav(`/t/${m.id}`);
+    } catch (e: any) { setErr(e.message); }
+    setBusy(false);
+  };
+
+  return (
+    <div className="board-bg min-h-screen">
+      <div className="mx-auto max-w-md px-4 pb-16 pt-10">
+        <div className="flex flex-col items-center text-center">
+          <Logo size={64} />
+          <h1 className="mt-3 font-display text-5xl font-extrabold tracking-tight">OCHE</h1>
+          <p className="text-white/50">Darts tournaments & live 501 scoring for friends</p>
+        </div>
+
+        {backend.mode === 'local' && (
+          <div className="mt-6 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
+            Device-only mode: tournaments are saved in this browser. Connect a free Supabase project to share codes across phones (see README).
+          </div>
+        )}
+
+        <Card className="mt-6 p-5">
+          <form onSubmit={join} className="space-y-3">
+            <Field label="Tournament code">
+              <Input value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="e.g. K7M2QX" autoCapitalize="characters" className="font-display text-2xl tracking-[0.3em] text-center uppercase" maxLength={8} />
+            </Field>
+            {showPin ? (
+              <Field label="Admin PIN" hint="Only needed to manage the tournament">
+                <Input value={pin} onChange={(e) => setPin(e.target.value)} type="password" inputMode="numeric" placeholder="••••" />
+              </Field>
+            ) : (
+              <button type="button" className="text-xs text-white/50 underline" onClick={() => setShowPin(true)}>I'm the organiser (enter admin PIN)</button>
+            )}
+            {err && <p className="text-sm text-flight-400">{err}</p>}
+            <Button variant="primary" className="w-full py-3 text-base" disabled={code.trim().length < 4 || busy}>Join tournament</Button>
+          </form>
+        </Card>
+
+        <Button className="mt-3 w-full py-3" onClick={() => nav('/new')}>+ Create a tournament</Button>
+
+        {mine.length > 0 && (
+          <>
+            <SectionTitle>My tournaments</SectionTitle>
+            <div className="space-y-2">
+              {mine.map((m) => (
+                <Link key={m.id} to={`/t/${m.id}`} className="flex items-center justify-between rounded-xl bg-board-900 border border-white/5 px-4 py-3 hover:border-oche-500/40">
+                  <div>
+                    <div className="font-semibold">{m.name ?? 'Tournament'}</div>
+                    <div className="font-display tracking-widest text-white/50">{m.code}</div>
+                  </div>
+                  <Pill tone={m.role === 'admin' ? 'green' : 'default'}>{m.role}</Pill>
+                </Link>
+              ))}
+            </div>
+          </>
+        )}
+        <Link to="/players" className="mt-6 block text-center text-sm text-white/50 underline">Player profiles & career stats</Link>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,65 @@
+# Oche – darts tournaments & live 501 scoring
+
+A free, mobile-first web app for running private darts tournaments with friends:
+group stage → knockout, real dart-by-dart 501 scoring, bull-up before every match,
+automatic league tables, brackets and player statistics.
+
+## How access works
+
+- **Organiser** creates a tournament and sets an **admin PIN**. The app gives a 6-character **tournament code** (e.g. `K7M2QX`).
+- **Everyone else** enters the code on the home page (or opens the share link `…/#/join/CODE`). With the code they can **view everything and score matches** from their own phone. No accounts or sign-up.
+- Entering the code **plus the admin PIN** on any device gives admin rights (groups, fixtures, boards, resets, overrides).
+
+## Features
+
+- **Tournament setup**: custom name, players, number of groups, players per group, qualifiers per group, match length per stage (group / R16 / QF / SF / final / third place / plate), 2 or 3 points per win, ordered tie-breakers (leg difference, legs won, head-to-head, then flagged for a deciding playoff).
+- **Manual group allocation**: tap a player → add to Group A/B/C…, move between groups, reorder, live counts, no duplicates, preview before confirming. Or set a **seeding order** and distribute **serpentine** or straight, then fine-tune by hand. Groups stay editable until you start.
+- **Round-robin fixtures** generated automatically, interleaved across groups; admins can add, edit, delete and assign fixtures to **boards**.
+- **Live 501 scorer**: 301/501/701 or any start, double-out / master-out / straight-out, individual darts (S/D/T, 25, bull, miss) **or** visit totals with quick-score buttons, bust and checkout detection, checkout suggestions, darts-at-double prompts, undo, and tap-to-correct any past visit (everything recalculates).
+- **Bull-up screen before every match** (who throws first); starter alternates each leg (configurable); optional new bull-up for a deciding leg; admin-only override.
+- **Knockout** bracket generated from group positions (group winners kept apart from their runners-up where possible), byes for odd sizes, third-place playoff, optional plate for non-qualifiers, manual slot adjustments, automatic progression.
+- **Statistics** calculated only from darts entered: 3-dart average, first-9 average, highest checkout, checkout %, 180s / 140+ / 100+ / 80+, highest visit, most consecutive 180s, best leg, legs and match win %, highest match average, points and darts. Leaderboards per tournament, CSV/JSON export, and **player profiles** with career stats and achievements across tournaments.
+- **Live dashboard**: overview, group tables with qualification, bracket, results and leaderboards update in real time on every phone.
+
+## Setup (about 10 minutes, all free)
+
+The app works straight away in **device-only mode** (data saved in that browser) so you can try it.
+To share codes between phones, connect a free Supabase project:
+
+1. Create a project at [supabase.com](https://supabase.com) (free tier).
+2. **SQL Editor** → paste and run [`supabase/migrations/001_init.sql`](supabase/migrations/001_init.sql).
+3. **Authentication → Sign In / Providers** → enable **Anonymous sign-ins**.
+4. **Project Settings → API**: copy the Project URL and the `anon` public key.
+5. In this GitHub repo: **Settings → Secrets and variables → Actions** → add
+   `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`.
+6. **Settings → Pages** → Source: **GitHub Actions**. Then re-run the *Deploy to GitHub Pages* workflow (Actions tab).
+
+The site is published at `https://<your-user>.github.io/<repo>/`.
+
+Free-tier note: Supabase pauses projects after a week of no activity; un-pause it from the dashboard before a tournament night.
+
+## Local development
+
+```bash
+npm install
+cp .env.example .env.local   # optional – fill in Supabase values
+npm run dev
+npm test                     # scoring engine + full 12-player tournament scenario
+```
+
+## How it's built
+
+- React + TypeScript + Vite + Tailwind, deployed as a static site on GitHub Pages.
+- Supabase (Postgres + Realtime + anonymous auth). Row-level security: only people who entered a tournament's code can read or score it; only admins can change setup. The admin PIN is bcrypt-hashed and never readable.
+- Every visit (and each individual dart, in the `darts` table) is stored. Remaining scores, busts, leg winners, throwing order and all statistics are recomputed from those visits, so undo and corrections are always consistent.
+
+```
+src/lib/scoring.ts     501 engine: visits, busts, checkouts, out rules, match replay
+src/lib/tournament.ts  groups, serpentine, round robin, tables, tie-breaks, brackets
+src/lib/stats.ts       player statistics
+src/lib/backend.ts     Supabase + local backends
+src/lib/store.ts       tournament state, realtime, all actions
+src/pages/Scorer.tsx   bull-up, scoring keypad, history/corrections, match summary
+```
+
+Not in v1: sets format, double-in.

@@ -1,0 +1,205 @@
+// Data access. Two interchangeable backends:
+//  * SupabaseBackend – shared, multi-device, realtime (needs VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY)
+//  * LocalBackend    – this browser only (localStorage), for trying the app with zero setup
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type { LegRow, Match, Player, Role, Tournament, TournamentConfig, TournamentData, Visit } from './types';
+import { generateCode, uid } from './tournament';
+
+export type Table = 'players' | 'tournaments' | 'groups' | 'tournament_players' | 'matches' | 'legs' | 'visits';
+export type Row = Record<string, any>;
+export interface Membership { id: string; code: string; role: Role; name?: string }
+export interface Career { tournaments: (Pick<Tournament, 'id' | 'name' | 'status' | 'config' | 'winner_id' | 'created_at'>)[]; matches: Match[]; legs: LegRow[]; visits: Visit[] }
+export type ChangeHandler = (table: Table, event: 'INSERT' | 'UPDATE' | 'DELETE', row: Row) => void;
+
+export interface Backend {
+  mode: 'supabase' | 'local';
+  init(): Promise<void>;
+  createTournament(name: string, pin: string, config: TournamentConfig): Promise<Membership>;
+  join(code: string, pin?: string): Promise<Membership>;
+  setPin(tournamentId: string, pin: string): Promise<void>;
+  load(tournamentId: string): Promise<TournamentData>;
+  listPlayers(): Promise<Player[]>;
+  career(playerId: string): Promise<Career>;
+  insert(table: Table, rows: Row[]): Promise<void>;
+  update(table: Table, match: Row, patch: Row): Promise<void>;
+  remove(table: Table, match: Row): Promise<void>;
+  deleteTournament(id: string): Promise<void>;
+  subscribe(tournamentId: string, cb: ChangeHandler): () => void;
+}
+
+export const keyOf = (table: Table, row: Row): Row =>
+  table === 'tournament_players' ? { tournament_id: row.tournament_id, player_id: row.player_id } : { id: row.id };
+
+// ---------------------------------------------------------------- Supabase
+class SupabaseBackend implements Backend {
+  mode = 'supabase' as const;
+  sb: SupabaseClient;
+  constructor(url: string, key: string) {
+    this.sb = createClient(url, key, { auth: { persistSession: true, autoRefreshToken: true } });
+  }
+  async init() {
+    const { data } = await this.sb.auth.getSession();
+    if (!data.session) {
+      const { error } = await this.sb.auth.signInAnonymously();
+      if (error) throw new Error('Could not start a session: ' + error.message + ' (enable Anonymous sign-ins in Supabase → Authentication → Providers)');
+    }
+  }
+  private ok<T>(r: { data: T; error: any }): T {
+    if (r.error) throw new Error(r.error.message);
+    return r.data;
+  }
+  async createTournament(name: string, pin: string, config: TournamentConfig) {
+    return this.ok(await this.sb.rpc('create_tournament', { p_name: name, p_pin: pin, p_config: config })) as Membership;
+  }
+  async join(code: string, pin?: string) {
+    return this.ok(await this.sb.rpc('join_tournament', { p_code: code, p_pin: pin ?? null })) as Membership;
+  }
+  async setPin(tournamentId: string, pin: string) { this.ok(await this.sb.rpc('set_admin_pin', { p_tournament: tournamentId, p_pin: pin })); }
+  async load(id: string): Promise<TournamentData> {
+    const t = this.ok(await this.sb.from('tournaments').select('*').eq('id', id).single()) as Tournament;
+    const [groups, entrants, matches, legs, visits] = await Promise.all([
+      this.sb.from('groups').select('*').eq('tournament_id', id),
+      this.sb.from('tournament_players').select('*').eq('tournament_id', id),
+      this.sb.from('matches').select('*').eq('tournament_id', id),
+      this.sb.from('legs').select('*').eq('tournament_id', id),
+      this.allVisits(id),
+    ].map((p) => Promise.resolve(p).then((r: any) => this.ok(r))));
+    const ids = (entrants as any[]).map((e) => e.player_id);
+    const players = ids.length ? (this.ok(await this.sb.from('players').select('id,name').in('id', ids)) as Player[]) : [];
+    return { tournament: t, groups: groups as any, entrants: entrants as any, matches: matches as any, legs: legs as any, visits: visits as any, players };
+  }
+  private async allVisits(id: string) {
+    // page through (PostgREST caps rows per request)
+    const out: Visit[] = [];
+    for (let from = 0; ; from += 1000) {
+      const r = await this.sb.from('visits').select('*').eq('tournament_id', id).order('id').range(from, from + 999);
+      if (r.error) return r;
+      out.push(...(r.data as Visit[]));
+      if (r.data.length < 1000) return { data: out, error: null };
+    }
+  }
+  async listPlayers() { return this.ok(await this.sb.from('players').select('id,name,created_at').order('name')) as Player[]; }
+  async career(playerId: string) { return this.ok(await this.sb.rpc('player_career', { p_player: playerId })) as Career; }
+  async insert(table: Table, rows: Row[]) { if (rows.length) this.ok(await this.sb.from(table).insert(rows)); }
+  async update(table: Table, match: Row, patch: Row) { this.ok(await this.sb.from(table).update(patch).match(match)); }
+  async remove(table: Table, match: Row) { this.ok(await this.sb.from(table).delete().match(match)); }
+  async deleteTournament(id: string) { this.ok(await this.sb.from('tournaments').delete().eq('id', id)); }
+  subscribe(tid: string, cb: ChangeHandler) {
+    const ch = this.sb.channel('t-' + tid);
+    const tables: Table[] = ['groups', 'tournament_players', 'matches', 'legs', 'visits'];
+    for (const table of tables) {
+      for (const event of ['INSERT', 'UPDATE'] as const)
+        ch.on('postgres_changes' as any, { event, schema: 'public', table, filter: `tournament_id=eq.${tid}` }, (p: any) => cb(table, event, p.new));
+      // delete events can't be filtered; the store ignores unknown ids
+      ch.on('postgres_changes' as any, { event: 'DELETE', schema: 'public', table }, (p: any) => cb(table, 'DELETE', p.old));
+    }
+    ch.on('postgres_changes' as any, { event: 'UPDATE', schema: 'public', table: 'tournaments', filter: `id=eq.${tid}` }, (p: any) => cb('tournaments', 'UPDATE', p.new));
+    ch.subscribe();
+    return () => { this.sb.removeChannel(ch); };
+  }
+}
+
+// ---------------------------------------------------------------- Local
+type LocalDB = Record<Table, Row[]> & { pins: Record<string, string> };
+const LS_KEY = 'oche-local-db-v1';
+
+class LocalBackend implements Backend {
+  mode = 'local' as const;
+  bc = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('oche-local') : null;
+  private read(): LocalDB {
+    try {
+      const raw = localStorage.getItem(LS_KEY);
+      if (raw) return JSON.parse(raw);
+    } catch { /* ignore */ }
+    return { players: [], tournaments: [], groups: [], tournament_players: [], matches: [], legs: [], visits: [], pins: {} };
+  }
+  private write(db: LocalDB) { localStorage.setItem(LS_KEY, JSON.stringify(db)); }
+  private emit(table: Table, event: 'INSERT' | 'UPDATE' | 'DELETE', row: Row) { this.bc?.postMessage({ table, event, row }); }
+  private matches = (row: Row, m: Row) => Object.entries(m).every(([k, v]) => row[k] === v);
+  async init() {}
+  async createTournament(name: string, pin: string, config: TournamentConfig) {
+    if (pin.length < 4) throw new Error('Admin PIN must be at least 4 characters');
+    const db = this.read();
+    const t: Tournament = { id: uid(), name, code: generateCode(), status: 'setup', config, winner_id: null, created_at: new Date().toISOString() };
+    db.tournaments.push(t); db.pins[t.id] = pin; this.write(db);
+    return { id: t.id, code: t.code, role: 'admin' as Role };
+  }
+  async join(code: string, pin?: string) {
+    const db = this.read();
+    const t = db.tournaments.find((x) => x.code === code.trim().toUpperCase());
+    if (!t) throw new Error('No tournament with that code on this device');
+    if (pin && db.pins[t.id] !== pin) throw new Error('Wrong admin PIN');
+    return { id: t.id, code: t.code, role: (pin ? 'admin' : 'scorer') as Role };
+  }
+  async setPin(id: string, pin: string) { const db = this.read(); db.pins[id] = pin; this.write(db); }
+  async load(id: string): Promise<TournamentData> {
+    const db = this.read();
+    const tournament = db.tournaments.find((t) => t.id === id) as Tournament;
+    if (!tournament) throw new Error('Tournament not found');
+    const f = (tbl: Table) => db[tbl].filter((r) => r.tournament_id === id) as any[];
+    const entrants = f('tournament_players');
+    const ids = new Set(entrants.map((e) => e.player_id));
+    return { tournament, groups: f('groups'), entrants, matches: f('matches'), legs: f('legs'), visits: f('visits'), players: db.players.filter((p) => ids.has(p.id)) as Player[] };
+  }
+  async listPlayers() { return [...this.read().players].sort((a, b) => a.name.localeCompare(b.name)) as Player[]; }
+  async career(pid: string): Promise<Career> {
+    const db = this.read();
+    const matches = db.matches.filter((m) => m.player1_id === pid || m.player2_id === pid) as Match[];
+    const mids = new Set(matches.map((m) => m.id));
+    const tids = new Set(db.tournament_players.filter((e) => e.player_id === pid).map((e) => e.tournament_id));
+    return { tournaments: db.tournaments.filter((t) => tids.has(t.id)) as any, matches, legs: db.legs.filter((l) => mids.has(l.match_id)) as any, visits: db.visits.filter((v) => mids.has(v.match_id)) as any };
+  }
+  async insert(table: Table, rows: Row[]) {
+    const db = this.read();
+    for (const r of rows) {
+      const k = keyOf(table, r);
+      if (db[table].some((x) => this.matches(x, k))) throw new Error('duplicate key');
+      db[table].push({ ...r });
+    }
+    this.write(db); rows.forEach((r) => this.emit(table, 'INSERT', r));
+  }
+  async update(table: Table, m: Row, patch: Row) {
+    const db = this.read();
+    const changed: Row[] = [];
+    db[table] = db[table].map((r) => (this.matches(r, m) ? (changed.push({ ...r, ...patch }), { ...r, ...patch }) : r));
+    this.write(db); changed.forEach((r) => this.emit(table, 'UPDATE', r));
+  }
+  async remove(table: Table, m: Row) {
+    const db = this.read();
+    const gone = db[table].filter((r) => this.matches(r, m));
+    db[table] = db[table].filter((r) => !this.matches(r, m));
+    if (table === 'matches') { const ids = new Set(gone.map((g) => g.id)); db.visits = db.visits.filter((v) => !ids.has(v.match_id)); db.legs = db.legs.filter((l) => !ids.has(l.match_id)); }
+    this.write(db); gone.forEach((r) => this.emit(table, 'DELETE', r));
+  }
+  async deleteTournament(id: string) {
+    const db = this.read();
+    for (const t of ['groups', 'tournament_players', 'matches', 'legs', 'visits'] as Table[]) db[t] = db[t].filter((r) => r.tournament_id !== id);
+    db.tournaments = db.tournaments.filter((t) => t.id !== id);
+    delete db.pins[id];
+    this.write(db);
+  }
+  subscribe(tid: string, cb: ChangeHandler) {
+    if (!this.bc) return () => {};
+    const h = (e: MessageEvent) => { const { table, event, row } = e.data; if (table === 'tournaments' ? row.id === tid : row.tournament_id === tid) cb(table, event, row); };
+    this.bc.addEventListener('message', h);
+    return () => this.bc?.removeEventListener('message', h);
+  }
+}
+
+const URL_ = import.meta.env.VITE_SUPABASE_URL as string | undefined;
+const KEY_ = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
+export const backend: Backend = URL_ && KEY_ && !URL_.includes('YOUR-PROJECT') ? new SupabaseBackend(URL_, KEY_) : new LocalBackend();
+
+// remembered tournaments on this device
+const MEM_KEY = 'oche-memberships';
+export const memberships = {
+  list(): Membership[] { try { return JSON.parse(localStorage.getItem(MEM_KEY) || '[]'); } catch { return []; } },
+  save(m: Membership) {
+    const all = memberships.list().filter((x) => x.id !== m.id);
+    const prev = memberships.list().find((x) => x.id === m.id);
+    all.unshift({ ...prev, ...m, role: prev?.role === 'admin' ? 'admin' : m.role });
+    localStorage.setItem(MEM_KEY, JSON.stringify(all));
+  },
+  forget(id: string) { localStorage.setItem(MEM_KEY, JSON.stringify(memberships.list().filter((x) => x.id !== id))); },
+  get(id: string) { return memberships.list().find((x) => x.id === id); },
+};
