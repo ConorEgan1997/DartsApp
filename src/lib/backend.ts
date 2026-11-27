@@ -14,6 +14,10 @@ export type ChangeHandler = (table: Table, event: 'INSERT' | 'UPDATE' | 'DELETE'
 export interface Backend {
   mode: 'supabase' | 'local';
   init(): Promise<void>;
+  /** id of this signed-in device (used as the match marker id) */
+  me(): string | null;
+  claimMatch(matchId: string, name: string, force: boolean): Promise<Pick<Match, 'marker_id' | 'marker_name' | 'marker_seen_at'>>;
+  releaseMatch(matchId: string): Promise<void>;
   createTournament(name: string, pin: string, config: TournamentConfig): Promise<Membership>;
   join(code: string, pin?: string): Promise<Membership>;
   setPin(tournamentId: string, pin: string): Promise<void>;
@@ -37,13 +41,22 @@ class SupabaseBackend implements Backend {
   constructor(url: string, key: string) {
     this.sb = createClient(url, key, { auth: { persistSession: true, autoRefreshToken: true } });
   }
-  async init() {
-    const { data } = await this.sb.auth.getSession();
-    if (!data.session) {
-      const { error } = await this.sb.auth.signInAnonymously();
-      if (error) throw new Error('Could not start a session: ' + error.message + ' (enable Anonymous sign-ins in Supabase → Authentication → Providers)');
-    }
+  private uid: string | null = null;
+  private initP: Promise<void> | null = null;
+  init() {
+    return (this.initP ??= (async () => {
+      const { data } = await this.sb.auth.getSession();
+      if (data.session) { this.uid = data.session.user.id; return; }
+      const r = await this.sb.auth.signInAnonymously();
+      if (r.error) { this.initP = null; throw new Error('Could not start a session: ' + r.error.message + ' (enable Anonymous sign-ins in Supabase → Authentication → Providers)'); }
+      this.uid = r.data.user?.id ?? null;
+    })());
   }
+  me() { return this.uid; }
+  async claimMatch(matchId: string, name: string, force: boolean) {
+    return this.ok(await this.sb.rpc('claim_match', { p_match: matchId, p_name: name, p_force: force })) as any;
+  }
+  async releaseMatch(matchId: string) { this.ok(await this.sb.rpc('release_match', { p_match: matchId })); }
   private ok<T>(r: { data: T; error: any }): T {
     if (r.error) throw new Error(r.error.message);
     return r.data;
@@ -116,7 +129,31 @@ class LocalBackend implements Backend {
   private write(db: LocalDB) { localStorage.setItem(LS_KEY, JSON.stringify(db)); }
   private emit(table: Table, event: 'INSERT' | 'UPDATE' | 'DELETE', row: Row) { this.bc?.postMessage({ table, event, row }); }
   private matches = (row: Row, m: Row) => Object.entries(m).every(([k, v]) => row[k] === v);
+  private deviceId = (() => {
+    try {
+      let id = localStorage.getItem('oche-device-id');
+      if (!id) { id = uid(); localStorage.setItem('oche-device-id', id); }
+      return id;
+    } catch { return uid(); }
+  })();
   async init() {}
+  me() { return this.deviceId; }
+  async claimMatch(matchId: string, name: string, force: boolean) {
+    const db = this.read();
+    const m = db.matches.find((x) => x.id === matchId);
+    if (!m) throw new Error('Match not found');
+    const fresh = m.marker_seen_at && Date.now() - Date.parse(m.marker_seen_at) < 120_000;
+    if (m.marker_id && m.marker_id !== this.deviceId && fresh && !force) throw new Error(`This match is already being marked by ${m.marker_name ?? 'another device'}`);
+    const patch = { marker_id: this.deviceId, marker_name: name || m.marker_name || 'Marker', marker_seen_at: new Date().toISOString() };
+    Object.assign(m, patch); this.write(db); this.emit('matches', 'UPDATE', m);
+    return patch;
+  }
+  async releaseMatch(matchId: string) {
+    const db = this.read();
+    const m = db.matches.find((x) => x.id === matchId);
+    if (!m || (m.marker_id && m.marker_id !== this.deviceId)) return;
+    Object.assign(m, { marker_id: null, marker_name: null, marker_seen_at: null }); this.write(db); this.emit('matches', 'UPDATE', m);
+  }
   async createTournament(name: string, pin: string, config: TournamentConfig) {
     if (pin.length < 4) throw new Error('Admin PIN must be at least 4 characters');
     const db = this.read();

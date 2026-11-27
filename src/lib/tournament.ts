@@ -72,7 +72,8 @@ export function blankMatch(p: Partial<Match> & Pick<Match, 'tournament_id' | 'st
   return {
     id: uid(), round_index: 0, slot: 0, group_id: null, player1_id: null, player2_id: null,
     status: 'pending', bull_up_winner_id: null, bull_up_skipped: false, winner_id: null,
-    p1_legs: 0, p2_legs: 0, board: null, order_no: 0, started_at: null, completed_at: null, ...p,
+    p1_legs: 0, p2_legs: 0, board: null, order_no: 0, started_at: null, completed_at: null,
+    marker_id: null, marker_name: null, marker_seen_at: null, ...p,
   };
 }
 

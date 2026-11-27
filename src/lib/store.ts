@@ -29,7 +29,7 @@ export class TournamentStore {
 
   async start() {
     await this.reload();
-    this.unsub = backend.subscribe(this.id, (table, event, row) => this.apply(table, event, row));
+    this.unsub = backend.subscribe(this.id, (table, event, row) => this.applyRemote(table, event, row));
     const onVis = () => { if (document.visibilityState === 'visible') this.reload(); };
     document.addEventListener('visibilitychange', onVis);
     const prev = this.unsub;
@@ -37,7 +37,31 @@ export class TournamentStore {
   }
   stop() { this.unsub?.(); }
 
-  async reload() {
+  /** Writes run one at a time, in order, in the background. The UI never waits for them. */
+  private queue: Promise<void> = Promise.resolve();
+  pending = 0;
+  /** Matches this device is marking: their realtime echoes are ignored (this device is the source of truth). */
+  owned = new Set<string>();
+
+  enqueue(fn: () => Promise<unknown>): Promise<void> {
+    this.pending++;
+    const p = this.queue.then(fn).then(
+      () => { this.pending--; },
+      async (e: any) => {
+        this.pending--;
+        const msg = e?.message || String(e);
+        toast(/row-level security|Only the marker/i.test(msg) ? "Not saved: this phone isn't the marker for that match any more" : msg);
+        await this.reload(true);
+      },
+    );
+    this.queue = p;
+    return p;
+  }
+  /** Resolves once every queued write has been saved. */
+  flush() { return this.queue; }
+
+  async reload(skipWait = false) {
+    if (!skipWait) await this.queue;
     try {
       await backend.init();
       this.data = await backend.load(this.id);
@@ -45,6 +69,28 @@ export class TournamentStore {
     } catch (e: any) { this.error = e.message; }
     this.loading = false;
     this.emit();
+  }
+
+  private matchIdOf(table: Table, row: Row): string | undefined {
+    if (table === 'matches') return row.id;
+    if (table === 'visits' || table === 'legs') {
+      if (row.match_id) return row.match_id;
+      const list = (table === 'visits' ? this.data?.visits : this.data?.legs) as Row[] | undefined;
+      return list?.find((r) => r.id === row.id)?.match_id;
+    }
+  }
+
+  applyRemote(table: Table, event: 'INSERT' | 'UPDATE' | 'DELETE', row: Row) {
+    const mid = this.matchIdOf(table, row);
+    if (mid && this.owned.has(mid)) {
+      // We are the marker: ignore echoes of our own writes, unless someone took the match over.
+      if (table === 'matches' && event === 'UPDATE' && row.marker_id !== undefined && row.marker_id !== backend.me()) {
+        this.owned.delete(mid);
+        this.reload();
+      }
+      return;
+    }
+    this.apply(table, event, row);
   }
 
   /** Apply a row change locally (from realtime or optimistic write). */
@@ -72,24 +118,25 @@ export class TournamentStore {
     this.emit();
   }
 
-  private async run(fn: () => Promise<void>) {
-    try { await fn(); } catch (e: any) { toast(e.message || String(e)); await this.reload(); throw e; }
+  /** Optimistic writes: applied locally at once, persisted through the queue. */
+  insert(table: Table, rows: Row[]) {
+    rows.forEach((r) => this.apply(table, 'INSERT', r));
+    return this.enqueue(() => backend.insert(table, rows));
   }
-  async insert(table: Table, rows: Row[]) { rows.forEach((r) => this.apply(table, 'INSERT', r)); await this.run(() => backend.insert(table, rows)); }
-  async update(table: Table, key: Row, patch: Row) {
+  update(table: Table, key: Row, patch: Row) {
     if (table === 'tournaments') this.apply(table, 'UPDATE', patch);
     else {
       const k = tableKey[table as Exclude<Table, 'tournaments'>];
       (this.data![k] as Row[]).filter((r) => Object.entries(key).every(([kk, v]) => r[kk] === v)).forEach((r) => this.apply(table, 'UPDATE', { ...r, ...patch }));
     }
-    await this.run(() => backend.update(table, key, patch));
+    return this.enqueue(() => backend.update(table, key, patch));
   }
-  async remove(table: Table, key: Row) {
+  remove(table: Table, key: Row) {
     if (table !== 'tournaments') {
       const k = tableKey[table as Exclude<Table, 'tournaments'>];
       (this.data![k] as Row[]).filter((r) => Object.entries(key).every(([kk, v]) => r[kk] === v)).forEach((r) => this.apply(table, 'DELETE', r));
     }
-    await this.run(() => backend.remove(table, key));
+    return this.enqueue(() => backend.remove(table, key));
   }
 
   get t() { return this.data!.tournament; }
@@ -106,7 +153,7 @@ export class TournamentStore {
     const d = this.data!;
     const p: Player = existing ?? { id: uid(), name: name.trim() };
     if (d.entrants.some((e) => e.player_id === p.id)) throw new Error(`${p.name} is already in this tournament`);
-    if (!existing) await this.run(() => backend.insert('players', [p]));
+    if (!existing) await backend.insert('players', [p]);
     this.data = { ...d, players: [...d.players.filter((x) => x.id !== p.id), p] };
     const seed = Math.max(0, ...d.entrants.map((e) => e.seed)) + 1;
     await this.insert('tournament_players', [{ tournament_id: this.id, player_id: p.id, seed, group_id: null, group_pos: 0 }]);
@@ -115,7 +162,7 @@ export class TournamentStore {
   async renamePlayer(pid: string, name: string) {
     this.data = { ...this.data!, players: this.data!.players.map((p) => (p.id === pid ? { ...p, name } : p)) };
     this.emit();
-    await this.run(() => backend.update('players', { id: pid }, { name }));
+    await this.enqueue(() => backend.update('players', { id: pid }, { name }));
   }
 
   async setGroupCount(n: number) {
@@ -192,7 +239,7 @@ export class TournamentStore {
     if (!ko.length) throw new Error('Not enough qualifiers for a knockout');
     for (const m of this.data!.matches.filter((m) => m.stage !== 'group')) await this.remove('matches', { id: m.id });
     await this.insert('matches', ko);
-    await this.progress();
+    this.progress();
     await this.update('tournaments', { id: this.id }, { status: 'knockout' });
   }
 
@@ -201,21 +248,51 @@ export class TournamentStore {
     await this.insert('matches', [blankMatch({ tournament_id: this.id, stage: 'group', round: 'G', group_id: groupId, player1_id: p1, player2_id: p2, best_of: this.cfg.lengths.group, order_no: order })]);
   }
 
-  async updateMatch(id: string, patch: Partial<Match>) { await this.update('matches', { id }, patch); }
+  updateMatch(id: string, patch: Partial<Match>) { return this.update('matches', { id }, patch); }
   async deleteMatch(id: string) { await this.remove('matches', { id }); }
 
+  // ------------------------------------------------------------ marking (one device per match)
+  me() { return backend.me(); }
+  isMarker(m: Match) { return !!m.marker_id && m.marker_id === backend.me(); }
+  markerFresh(m: Match) { return !!m.marker_id && !!m.marker_seen_at && Date.now() - Date.parse(m.marker_seen_at) < 120_000; }
+
+  /** Claim the match for this device. Throws if another device is actively marking (unless an admin forces). */
+  async claimMatch(matchId: string, name: string, force = false) {
+    await this.flush();
+    const patch = await backend.claimMatch(matchId, name, force);
+    this.apply('matches', 'UPDATE', { ...this.match(matchId), ...patch });
+    this.owned.add(matchId);
+  }
+  /** Keep the claim alive while the scorer is open. */
+  heartbeat(matchId: string, name: string) {
+    const m = this.match(matchId);
+    if (!m || !this.isMarker(m)) return;
+    this.enqueue(async () => {
+      const patch = await backend.claimMatch(matchId, name, false);
+      if (this.data) this.data = { ...this.data, matches: this.data.matches.map((x) => (x.id === matchId ? { ...x, ...patch } : x)) };
+    });
+  }
+  releaseMatch(matchId: string) {
+    this.owned.delete(matchId);
+    const m = this.match(matchId);
+    if (m) this.apply('matches', 'UPDATE', { ...m, marker_id: null, marker_name: null, marker_seen_at: null });
+    return this.enqueue(() => backend.releaseMatch(matchId));
+  }
+
   // ------------------------------------------------------------ scoring
+  // Everything below updates local state synchronously (instant UI) and queues the saves.
   match(id: string) { return this.data!.matches.find((m) => m.id === id); }
   state(m: Match): MatchState { return stateFor(m, this.t, this.data!.legs, this.data!.visits.filter((v) => v.match_id === m.id)); }
 
-  async bullUp(matchId: string, winner: string | null) {
-    await this.updateMatch(matchId, winner ? { bull_up_winner_id: winner, bull_up_skipped: false, status: 'live', started_at: new Date().toISOString() } : { bull_up_skipped: true, status: 'live', started_at: new Date().toISOString() });
+  bullUp(matchId: string, winner: string | null) {
+    const now = new Date().toISOString();
+    this.updateMatch(matchId, winner ? { bull_up_winner_id: winner, bull_up_skipped: false, status: 'live', started_at: now } : { bull_up_skipped: true, status: 'live', started_at: now });
   }
-  async decidingBullUp(matchId: string, legNo: number, starter: string) {
-    await this.insert('legs', [{ id: uid(), match_id: matchId, tournament_id: this.id, leg_no: legNo, starter_id: starter }]);
+  decidingBullUp(matchId: string, legNo: number, starter: string) {
+    this.insert('legs', [{ id: uid(), match_id: matchId, tournament_id: this.id, leg_no: legNo, starter_id: starter }]);
   }
 
-  async addVisit(matchId: string, input: { darts: Dart[] | null; total?: number; darts_used?: number; dbl_attempts?: number; bust?: boolean }) {
+  addVisit(matchId: string, input: { darts: Dart[] | null; total?: number; darts_used?: number; dbl_attempts?: number; bust?: boolean }) {
     const m = this.match(matchId)!;
     const st = this.state(m);
     if (st.complete || !st.currentLeg || !st.currentThrower) throw new Error('Match is not in progress');
@@ -223,51 +300,65 @@ export class TournamentStore {
     const res = evalVisit(leg.remaining[st.currentThrower], { darts: input.darts, total: input.total ?? 0, darts_used: input.darts_used ?? 3, dbl_attempts: input.dbl_attempts ?? 0, bust: input.bust }, this.cfg.outRule);
     if (res.error && res.error !== 'Visit incomplete') throw new Error(res.error);
     const seq = Math.max(-1, ...this.data!.visits.filter((v) => v.match_id === m.id && v.leg_no === leg.legNo).map((v) => v.seq)) + 1;
-    const v: Visit & { bust: boolean } = {
+    const v: Visit = {
       id: uid(), match_id: m.id, tournament_id: this.id, leg_no: leg.legNo, seq, player_id: st.currentThrower,
       darts: input.darts, total: input.darts ? res.scored : input.total ?? 0, darts_used: input.darts_used ?? 3, dbl_attempts: input.dbl_attempts ?? 0, bust: !!input.bust,
     };
-    await this.insert('visits', [v]);
-    await this.syncMatch(m.id);
+    this.insert('visits', [v]);
+    this.syncMatch(m.id);
     return res;
   }
 
-  async undoVisit(matchId: string) {
-    const vs = this.data!.visits.filter((v) => v.match_id === matchId).sort((a, b) => a.leg_no - b.leg_no || a.seq - b.seq);
-    const last = vs[vs.length - 1];
+  lastVisit(matchId: string) {
+    return [...this.data!.visits].filter((v) => v.match_id === matchId).sort((a, b) => b.leg_no - a.leg_no || b.seq - a.seq)[0];
+  }
+
+  undoVisit(matchId: string) {
+    const last = this.lastVisit(matchId);
     const m = this.match(matchId)!;
     if (!last) {
-      // nothing thrown: undo the deciding bull-up / opening bull-up instead
-      if (m.bull_up_winner_id || m.bull_up_skipped) await this.updateMatch(matchId, { bull_up_winner_id: null, bull_up_skipped: false, status: 'pending', started_at: null });
+      if (m.bull_up_winner_id || m.bull_up_skipped) this.updateMatch(matchId, { bull_up_winner_id: null, bull_up_skipped: false, status: 'pending', started_at: null });
       return;
     }
     const legRow = this.data!.legs.find((l) => l.match_id === matchId && l.leg_no > last.leg_no);
-    if (legRow) { await this.remove('legs', { id: legRow.id }); return; }
-    await this.remove('visits', { id: last.id });
-    await this.syncMatch(matchId);
+    if (legRow) { this.remove('legs', { id: legRow.id }); return; }
+    this.remove('visits', { id: last.id });
+    this.syncMatch(matchId);
   }
 
-  /** Correct a past visit; rejects edits that would break later legs. */
-  async editVisit(visitId: string, patch: Partial<Visit> & { bust?: boolean }) {
+  /** Correct a past visit; rejects edits that would break later visits. */
+  editVisit(visitId: string, patch: Partial<Visit>) {
     const v = this.data!.visits.find((x) => x.id === visitId)!;
     const m = this.match(v.match_id)!;
-    const trial = this.data!.visits.map((x) => (x.id === visitId ? { ...x, ...patch } : x)).filter((x) => x.match_id === m.id);
+    const next = { ...v, ...patch };
+    const r = evalVisit(this.remainingBefore(next), next, this.cfg.outRule);
+    if (r.error && r.error !== 'Visit incomplete') throw new Error(r.error);
+    const trial = this.data!.visits.map((x) => (x.id === visitId ? next : x)).filter((x) => x.match_id === m.id);
     const st = stateFor(m, this.t, this.data!.legs, trial);
-    if (st.errors.length) throw new Error('That correction would make later visits invalid: ' + st.errors[0] + '. Undo back to that visit instead.');
-    await this.update('visits', { id: visitId }, patch);
-    await this.syncMatch(m.id);
+    if (st.errors.length) throw new Error('That correction would make later visits invalid (' + st.errors[0] + '). Undo back to that visit instead.');
+    this.update('visits', { id: visitId }, patch);
+    this.syncMatch(m.id);
   }
 
-  async resetMatch(matchId: string) {
-    for (const v of this.data!.visits.filter((v) => v.match_id === matchId)) await this.remove('visits', { id: v.id });
-    for (const l of this.data!.legs.filter((l) => l.match_id === matchId)) await this.remove('legs', { id: l.id });
-    await this.updateMatch(matchId, { status: 'pending', bull_up_winner_id: null, bull_up_skipped: false, winner_id: null, p1_legs: 0, p2_legs: 0, started_at: null, completed_at: null });
-    await this.progress();
-    await this.syncTournamentWinner();
+  /** The player's remaining score before a given visit. */
+  remainingBefore(v: Visit) {
+    const m = this.match(v.match_id)!;
+    const st = this.state(m);
+    const leg = st.legs.find((l) => l.legNo === v.leg_no);
+    return leg?.visits.find((x) => x.visit.id === v.id)?.before ?? this.cfg.startScore;
+  }
+
+  resetMatch(matchId: string) {
+    for (const v of this.data!.visits.filter((v) => v.match_id === matchId)) this.remove('visits', { id: v.id });
+    for (const l of this.data!.legs.filter((l) => l.match_id === matchId)) this.remove('legs', { id: l.id });
+    this.updateMatch(matchId, { status: 'pending', bull_up_winner_id: null, bull_up_skipped: false, winner_id: null, p1_legs: 0, p2_legs: 0, started_at: null, completed_at: null });
+    this.releaseMatch(matchId); // frees the marker so the match can start again cleanly
+    this.progress();
+    this.syncTournamentWinner();
   }
 
   /** Store the derived match result (legs, status, winner) on the match row. */
-  async syncMatch(matchId: string) {
+  syncMatch(matchId: string) {
     const m = this.match(matchId)!;
     const st = this.state(m);
     const patch: Partial<Match> = {
@@ -276,21 +367,21 @@ export class TournamentStore {
       winner_id: st.winner, completed_at: st.complete ? m.completed_at ?? new Date().toISOString() : null,
     };
     const changed = (Object.keys(patch) as (keyof Match)[]).some((k) => (patch as any)[k] !== (m as any)[k]);
-    if (changed) await this.updateMatch(matchId, patch);
-    if (m.stage !== 'group') { await this.progress(); await this.syncTournamentWinner(); }
+    if (changed) this.updateMatch(matchId, patch);
+    if (m.stage !== 'group') { this.progress(); this.syncTournamentWinner(); }
   }
 
-  async progress() {
-    for (const { id, patch } of progressBracket(this.data!.matches)) await this.updateMatch(id, patch);
+  progress() {
+    for (const { id, patch } of progressBracket(this.data!.matches)) this.updateMatch(id, patch);
   }
 
-  async syncTournamentWinner() {
+  syncTournamentWinner() {
     const f = finalMatch(this.data!.matches);
     if (!f) return;
     const done = f.status === 'complete' && !!f.winner_id;
     const status = done ? 'complete' : this.t.status === 'complete' ? 'knockout' : this.t.status;
     const winner_id = done ? f.winner_id : null;
-    if (status !== this.t.status || winner_id !== this.t.winner_id) await this.update('tournaments', { id: this.id }, { status, winner_id });
+    if (status !== this.t.status || winner_id !== this.t.winner_id) this.update('tournaments', { id: this.id }, { status, winner_id });
   }
 
   async overrideGroupOrder(groupId: string, order: string[] | null) {

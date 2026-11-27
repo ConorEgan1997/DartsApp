@@ -28,6 +28,7 @@ export function MatchCard({ s, m, showRound, compact }: { s: TournamentStore; m:
         <span>Bo{m.best_of}</span>
         {m.board && <span>· Board {m.board}</span>}
         <span className="flex-1" />
+        {m.status !== 'complete' && s.markerFresh(m) && <span className="truncate text-white/50">✎ {s.isMarker(m) ? 'You' : m.marker_name}</span>}
         {m.status === 'live' && <Pill tone="green">Live</Pill>}
         {m.status === 'complete' && <Pill>Final</Pill>}
       </div>

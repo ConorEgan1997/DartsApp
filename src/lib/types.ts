@@ -83,6 +83,10 @@ export interface Match {
   order_no: number;
   started_at: string | null;
   completed_at: string | null;
+  /** The single device allowed to score this match */
+  marker_id?: string | null;
+  marker_name?: string | null;
+  marker_seen_at?: string | null;
 }
 
 /** Records who started a leg when it was decided by a fresh bull-up (deciding leg). */

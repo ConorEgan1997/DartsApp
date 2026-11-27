@@ -16,3 +16,6 @@ body { font-family: Inter, system-ui, sans-serif; -webkit-tap-highlight-color: t
 .safe-bottom { padding-bottom: max(0.5rem, env(safe-area-inset-bottom)); }
 @keyframes pop { 0% { transform: scale(.9); opacity: 0 } 100% { transform: scale(1); opacity: 1 } }
 .animate-pop { animation: pop .18s ease-out; }
+button { touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+.key { transition: transform .05s, background-color .05s; }
+.key:active, .key[data-pressed="1"] { transform: scale(.96); filter: brightness(1.35); }

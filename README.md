@@ -9,12 +9,15 @@ automatic league tables, brackets and player statistics.
 - **Organiser** creates a tournament and sets an **admin PIN**. The app gives a 6-character **tournament code** (e.g. `K7M2QX`).
 - **Everyone else** enters the code on the home page (or opens the share link `…/#/join/CODE`). With the code they can **view everything and score matches** from their own phone. No accounts or sign-up.
 - Entering the code **plus the admin PIN** on any device gives admin rights (groups, fixtures, boards, resets, overrides).
+- **One marker per match.** The first phone to tap *Start marking* on a match is its only scorer; every other phone sees it live, read-only ("Being marked by Conor"). The lock is enforced by the database, not just the screen. The marker can *hand over* from the Visits menu; if the marker's phone goes silent for 2 minutes anyone can pick the match up; an admin can take over at any time.
 
 ## Features
 
 - **Tournament setup**: custom name, players, number of groups, players per group, qualifiers per group, match length per stage (group / R16 / QF / SF / final / third place / plate), 2 or 3 points per win, ordered tie-breakers (leg difference, legs won, head-to-head, then flagged for a deciding playoff).
 - **Manual group allocation**: tap a player → add to Group A/B/C…, move between groups, reorder, live counts, no duplicates, preview before confirming. Or set a **seeding order** and distribute **serpentine** or straight, then fine-tune by hand. Groups stay editable until you start.
 - **Round-robin fixtures** generated automatically, interleaved across groups; admins can add, edit, delete and assign fixtures to **boards**.
+- **Instant scoring**: keys fire on touch-down, the scoreboard updates in a few milliseconds and saving happens in the background in strict order, so a slow connection never delays the next throw.
+- **Corrections**: *Undo* removes the last visit; the *Last: … ✎ Fix* bar edits the last visit in one tap; *Visits* lets you fix any earlier visit as a total or dart by dart, with a live preview, and refuses edits that would make later visits impossible.
 - **Live 501 scorer**: 301/501/701 or any start, double-out / master-out / straight-out, individual darts (S/D/T, 25, bull, miss) **or** visit totals with quick-score buttons, bust and checkout detection, checkout suggestions, darts-at-double prompts, undo, and tap-to-correct any past visit (everything recalculates).
 - **Bull-up screen before every match** (who throws first); starter alternates each leg (configurable); optional new bull-up for a deciding leg; admin-only override.
 - **Knockout** bracket generated from group positions (group winners kept apart from their runners-up where possible), byes for odd sizes, third-place playoff, optional plate for non-qualifiers, manual slot adjustments, automatic progression.
@@ -27,7 +30,7 @@ The app works straight away in **device-only mode** (data saved in that browser)
 To share codes between phones, connect a free Supabase project:
 
 1. Create a project at [supabase.com](https://supabase.com) (free tier).
-2. **SQL Editor** → paste and run [`supabase/migrations/001_init.sql`](supabase/migrations/001_init.sql).
+2. **SQL Editor** → paste and run [`supabase/migrations/001_init.sql`](supabase/migrations/001_init.sql), then [`002_single_marker.sql`](supabase/migrations/002_single_marker.sql).
 3. **Authentication → Sign In / Providers** → enable **Anonymous sign-ins**.
 4. **Project Settings → API**: copy the Project URL and the `anon` public key.
 5. In this GitHub repo: **Settings → Secrets and variables → Actions** → add
