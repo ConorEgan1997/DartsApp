@@ -4,6 +4,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { LegRow, Match, Player, Role, Tournament, TournamentConfig, TournamentData, Visit } from './types';
 import { generateCode, uid } from './tournament';
+import { SUPABASE_KEY, SUPABASE_URL } from '../config';
 
 export type Table = 'players' | 'tournaments' | 'groups' | 'tournament_players' | 'matches' | 'legs' | 'visits';
 export type Row = Record<string, any>;
@@ -223,9 +224,11 @@ class LocalBackend implements Backend {
   }
 }
 
-const URL_ = import.meta.env.VITE_SUPABASE_URL as string | undefined;
-const KEY_ = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
-export const backend: Backend = URL_ && KEY_ && !URL_.includes('YOUR-PROJECT') ? new SupabaseBackend(URL_, KEY_) : new LocalBackend();
+const URL_ = SUPABASE_URL;
+const KEY_ = SUPABASE_KEY;
+// ?local in the address forces device-only mode (handy for testing)
+const forceLocal = typeof location !== 'undefined' && /[?&]local\b/.test(location.search);
+export const backend: Backend = !forceLocal && URL_ && KEY_ && !URL_.includes('YOUR-PROJECT') ? new SupabaseBackend(URL_, KEY_) : new LocalBackend();
 
 // remembered tournaments on this device
 const MEM_KEY = 'oche-memberships';
