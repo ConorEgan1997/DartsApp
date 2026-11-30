@@ -5,7 +5,7 @@ import { canFinishOneDart, checkoutRoute, dartLabel, dartValue, evalVisit, IMPOS
 import { computeStats, fmt, matchPlayerStats } from '../lib/stats';
 import { roundLabel } from '../lib/tournament';
 import type { Dart, Match, Visit } from '../lib/types';
-import { Button, Input, Modal, Segmented, Spinner, cx, toastErr, useConfirm } from '../components/ui';
+import { Button, Input, Modal, Segmented, Spinner, cx, tapGuard, toastErr, useConfirm } from '../components/ui';
 
 type Mode = 'total' | 'darts';
 const MODE_KEY = 'oche-entry-mode';
@@ -33,7 +33,7 @@ function Key({ onPress, className, children, disabled, label }: { onPress: () =>
       className={cx('key select-none rounded-xl disabled:opacity-30', className)}
       onPointerDown={(e) => {
         if (e.button !== 0) return;
-        fired.current = true; setDown(true);
+        fired.current = true; setDown(true); tapGuard.keyDown();
         try { navigator.vibrate?.(8); } catch { /* not supported */ }
         onPress();
       }}

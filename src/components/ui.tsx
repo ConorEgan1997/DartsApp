@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { setToaster, toast } from '../lib/store';
 
 export const toastOk = (m: string) => toast(m, 'ok');
@@ -82,7 +82,34 @@ export function Stepper({ value, onChange, min = 0, max = 99, step = 1 }: { valu
   );
 }
 
+/**
+ * Ghost-tap protection. A key pressed on touch-down marks the pointer as "held"; when that finger lifts,
+ * the browser fires a click at the same spot a moment later. Dialogs ignore input until that has passed.
+ */
+export const tapGuard = (() => {
+  let held = false;
+  let until = 0;
+  if (typeof window !== 'undefined') {
+    const release = () => { if (held) { held = false; until = Date.now() + 400; } };
+    window.addEventListener('pointerup', release, true);
+    window.addEventListener('pointercancel', release, true);
+  }
+  return {
+    keyDown() { held = true; },
+    isHeld() { return held; },
+    /** true while the finger that was holding a key when the dialog opened is still producing its tap */
+    blocking(heldAtOpen: boolean) { return heldAtOpen && (held || Date.now() < until); },
+  };
+})();
+
 export function Modal({ open, onClose, title, children }: { open: boolean; onClose: () => void; title?: string; children: ReactNode }) {
+  // Keys fire on touch-down, so the finger that opened this dialog may still be on the screen.
+  // Swallow the tap that finger produces when it lifts, so it can't press a button in the dialog.
+  const wasOpen = useRef(false);
+  const heldAtOpen = useRef(false);
+  if (open && !wasOpen.current) heldAtOpen.current = tapGuard.isHeld();
+  wasOpen.current = open;
+  const guard = (e: React.SyntheticEvent) => { if (tapGuard.blocking(heldAtOpen.current)) { e.stopPropagation(); e.preventDefault(); } };
   useEffect(() => {
     if (!open) return;
     const h = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -91,7 +118,8 @@ export function Modal({ open, onClose, title, children }: { open: boolean; onClo
   }, [open, onClose]);
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4"
+      onClickCapture={guard} onClick={() => { if (!tapGuard.blocking(heldAtOpen.current)) onClose(); }}>
       <div className="animate-pop w-full sm:max-w-md max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-board-900 border border-white/10 p-5 safe-bottom" onClick={(e) => e.stopPropagation()}>
         {title && <h3 className="font-display text-2xl font-bold mb-3">{title}</h3>}
         {children}
