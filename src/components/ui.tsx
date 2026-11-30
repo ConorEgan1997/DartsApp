@@ -90,7 +90,7 @@ export const tapGuard = (() => {
   let held = false;
   let until = 0;
   if (typeof window !== 'undefined') {
-    const release = () => { if (held) { held = false; until = Date.now() + 400; } };
+    const release = () => { if (held) { held = false; until = Date.now() + 150; } };
     window.addEventListener('pointerup', release, true);
     window.addEventListener('pointercancel', release, true);
   }
