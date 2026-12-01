@@ -199,3 +199,84 @@ all scoring happens there. This works for ordinary tournaments too, so it can be
 2. Attendance statuses, check-in, matches/marks targets and the night scheduler (plan, run, repair).
 3. Night finale and bonuses, divisions.
 4. Season extras: season stats page, records, TV slides for the season table, automatic handicaps.
+
+## Review: gaps and risks (to settle before building)
+
+### Must fix in the design
+
+1. **Groups v. "matches per player" contradict each other.** A group of 4 round-robin gives 3 matches,
+   not a target of 4; with targets, overrides, late arrivals and early leavers, group tables become
+   uneven. *Decision:* a night uses **pools** (who you can be drawn against) and the scheduler fills
+   each player's target inside their pool; standings use **rates** (win %, points per match), not raw
+   totals. "Group winner" bonus becomes "pool winner by win % (min matches)".
+2. **Several devices running the board caller at once will collide.** With 6–8 iPads finishing
+   matches, two can pick the same match or the same marker within the same second. *Decision:* one
+   source of truth – a database function that calls the next match **atomically** (row lock), used by
+   every device. No device decides on its own.
+3. **Walkovers and voids need a proper result type.** Today a result is derived from darts thrown. An
+   awarded match must count for points but **not** for averages, ratings or head-to-head; a void must
+   count for nothing. *Decision:* `result_type` = played / walkover / void on each match.
+4. **Unequal match counts make the season table unfair** (late, early, no-shows, overrides).
+   *Decision:* table sorts by points with a **per-match rate** as an option; season tie-breaks are
+   configurable (points → win % → leg difference → head-to-head → average).
+5. **Impossible targets.** e.g. 4 players with a target of 4 and "no repeats", or an odd total of match
+   slots. *Decision:* a feasibility check before the plan – it auto-suggests the fix (lower target,
+   allow one repeat, or one player gets an extra/fewer match) and shows who is affected.
+6. **"Called" has no clock.** Nothing records when a match was called, so a player who's at the bar
+   can hold a board for ages. *Decision:* store `called_at`; alert after N minutes ("Board 3 called 6
+   min ago, not started"); one tap to **skip** (put back in queue) or **swap a player**.
+7. **Who is allowed to act for whom.** "Me" is just a name tapped on a phone – anyone can check
+   anyone in or request "can't make it". *Decision:* each player gets a **personal link/PIN** for
+   self-service; anything else needs the admin. Admin actions get an **audit log** (who changed a
+   score, a status or a call, and when) – important once season points are at stake.
+8. **Results changed after a night closes.** *Decision:* the season table is always **calculated**,
+   never stored, so a correction flows through automatically; closed nights lock after N days with an
+   admin override that's logged.
+
+### Will bite at scale
+
+9. **Data per season.** ~80 matches × ~30 visits a night ≈ 2,400 visits; a 20-night season ≈ 50,000.
+   Recomputing every stat on every phone from raw darts will get slow. *Decision:* when a match
+   finishes, store a small **per-player match summary** (points, darts, 180s, checkouts…) and build
+   season stats from those.
+10. **Live-update budget.** Every phone currently receives every visit. 40 phones × ~5,000 updates a
+    night ≈ 200,000 messages – fine fortnightly, tight weekly on the free plan (2 million/month).
+    *Decision:* phones only follow darts for the match they're watching; everything else gets match
+    level updates. Keep an eye on Supabase usage.
+11. **Match length estimates.** Finish-time and wave planning need real durations. *Decision:* learn the
+    average per match length (Bo3/Bo5) from this season's matches, updated live.
+12. **Boards going out of action** (broken board, iPad dead, someone spilt a pint). *Decision:* a board
+    can be marked *out of use*; the plan and calling adapt.
+13. **Starvation.** "Best available match" can keep skipping the same pair. *Decision:* waiting time
+    raises a match's priority until it's called.
+
+### Board iPads (practical)
+
+14. **Safari clears website storage after 7 days of no use** (outside Home Screen apps), which would
+    unpair an iPad and drop anything unsaved. *Decision:* install as a Home Screen app; re-pairing is
+    one QR scan; never rely on the iPad keeping data between nights.
+15. **Screen sleep**: keep-awake support varies by iOS version. *Decision:* set Auto-Lock to Never and
+    use Guided Access; the app also tries to keep the screen on.
+16. **Venue Wi-Fi with 50 devices** is the weakest link. Scoring survives drops (offline outbox), but
+    calls and the TV need a connection. *Decision:* recommend a dedicated router or a phone hotspot
+    for the iPads; the command centre shows any iPad that's offline.
+
+### Things not covered yet
+
+17. **One link for the whole season** – players shouldn't need a new code every night; the season link
+    always opens tonight's night.
+18. **Guests** who aren't on the season roster: allowed? do they score season points? (setting).
+19. **Duplicate players** (same person added twice) – need a merge tool that keeps their history.
+20. **Divisions on the same night** – separate pools per division sharing boards; promotion/relegation
+    with best-N and absences needs clear rules.
+21. **Season end** – optional finals night / play-offs, season champion on profiles, archive, and
+    carrying ratings (and divisions) into the next season.
+22. **Letting players know** before the night (start time, "you're expected") – no push notifications
+    on iPhone browsers, so the app makes a ready-to-paste WhatsApp message.
+23. **Privacy (GDPR)** – the app stores names and results; a short privacy note and a way to delete a
+    player on request.
+24. **Backups before a season starts** – the encrypted weekly backup needs its two GitHub secrets set;
+    with season points at stake it should be on.
+25. **Testing** – a simulator that runs whole league nights (no-shows, latecomers, early leavers, a
+    board going down) and checks fairness: everyone hits their targets, nobody waits too long, marks are
+    spread evenly.
