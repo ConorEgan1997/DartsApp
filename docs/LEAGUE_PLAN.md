@@ -18,8 +18,8 @@ run with almost no admin effort on the night and stay fair to people who miss so
 
 ## A league night, step by step
 
-1. **Check-in** (doors open): players scan the QR on the TV or tap their name on the admin's
-   screen. New players can be added in seconds. The admin sees who's in, live.
+1. **Check-in** (doors open): the admin checks people in from the command centre (later: players
+   check themselves in from their account – see *Accounts*). New players can be added in seconds.
 2. **Make the night's groups** (one tap): the app splits whoever turned up into groups of 4–5,
    balanced by rating so every group has a mix of strong and weaker players. It avoids putting the
    same people together as last night where possible. The admin can drag people between groups
@@ -61,8 +61,8 @@ best leg, rating, and the trend over the last 3 nights.
   once.
 - **Command centre** (built now – see below) is the admin's cockpit: board wall, queue, alerts,
   player status.
-- **Self-service**: players check themselves in, mark their own matches, and get "You're up" or
-  "You're marking" on their phones, so the admin isn't a bottleneck.
+- **Self-service where it's safe**: players see "You're up" / "You're marking" on their phones and
+  mark at the board iPads; attendance stays with the admin (self check-in later, see *Accounts*).
 - **Load**: 40 phones plus a TV is well within the free Supabase plan (200 connections, 100
   messages per second). The one-minute caching and the planned "only reload when needed" change
   keep data use low.
@@ -78,8 +78,8 @@ best leg, rating, and the trend over the last 3 nights.
 
 ## Attendance
 
-Every registered player has a status for each night. The admin (or the player, from their phone) can
-change it at any time, before or during the night:
+Every registered player has a status for each night. **Only admins set attendance** – before or
+during the night (see *Accounts* below for the future self check-in):
 
 | Status | Meaning for the schedule |
 |---|---|
@@ -92,9 +92,8 @@ change it at any time, before or during the night:
 | **No-show** | Removed from tonight's schedule; their opponents get new opponents (see below). |
 | **Not attending** | Told us in advance; never scheduled. Counts for absences per the season setting. |
 
-Players can **request** a status from their phone ahead of the night or on it ("Arriving late, about
-21:00", "Have to leave by 22:00", "Can't make it"). Requests appear in the command centre to approve
-in one tap (or are accepted automatically – a season setting).
+Players tell the organiser in person or by message ("arriving about 21:00", "have to leave by 22:00");
+the admin sets it in the command centre in a couple of taps.
 
 Statuses show on the command centre, the TV check-in slide and each player's phone.
 
@@ -143,6 +142,26 @@ one on the list, scoring each candidate on:
 **Command centre additions**: attendance panel (tap to check in / late / break / left / no-show),
 per-player *matches x/y · marks x/y*, the projected timeline per board, and the estimated finish.
 
+## Accounts (for leagues and bigger events)
+
+Casual tournaments keep working exactly as now (tournament code, no sign-up). Leagues and bigger
+events use **proper logins**:
+
+- **Sign in** with email (one-time code or magic link) or Google – free with Supabase. Note: Supabase's
+  built-in email sender is heavily rate-limited on the free plan (a handful of emails an hour), so a free
+  email service (e.g. Resend or Brevo free tier) should be plugged in before inviting a whole league.
+- **Each account is linked to one player profile** (the admin invites or approves the link), so
+  history, stats and ratings follow the person, and duplicate players can be merged.
+- **Roles** per season/event: *owner* · *admin* (attendance, schedule, results, settings) ·
+  *board device* (scores its board only) · *player* (sees their own schedule, stats and "You're up";
+  can't change anything that affects others) · *spectator*.
+- **Attendance is admin-only.** Players can't mark themselves or anyone else present or absent.
+- **Audit log** of every admin change (scores corrected, attendance changed, calls overridden).
+- **Future: self check-in.** When switched on, a player can check themselves in from their account
+  from **30 minutes (configurable) before their first scheduled match**, and no earlier. To stop
+  checking in from home, it can require scanning the venue QR on the TV/door. Anyone not checked in
+  by their first match shows up in the command centre for the admin to decide (late / no-show).
+
 ## Season settings (all configurable)
 
 | Setting | Options | Default |
@@ -158,7 +177,7 @@ per-player *matches x/y · marks x/y*, the projected timeline per board, and the
 | Absences | Best N of M nights · Average per night attended (min nights to qualify) · All nights count | Best N (N = 75% of nights) |
 | Early leavers | Void remaining matches · Award them to the opponents · Admin decides each time | Void |
 | Late arrivals | Join smallest group · Join a new group if enough · Not allowed after start | Join smallest group |
-| Attendance requests from players | Need admin approval · Accepted automatically | Need approval |
+| Self check-in (future) | Off · opens N minutes before a player's first scheduled match | Off (30 min when switched on) |
 | Divisions | One table · 2–4 divisions with promotion/relegation (N up/down per season or per month) | One table |
 | Handicaps | Off · Fixed per player · Automatic from rating | Off |
 | Handicap matches in stats | Excluded (as now) · Included | Excluded |
@@ -194,11 +213,13 @@ all scoring happens there. This works for ordinary tournaments too, so it can be
 
 ## Build order
 
-0. **Board iPads** (useful for every tournament, so first).
-1. Seasons and nights, season settings, season table.
-2. Attendance statuses, check-in, matches/marks targets and the night scheduler (plan, run, repair).
-3. Night finale and bonuses, divisions.
-4. Season extras: season stats page, records, TV slides for the season table, automatic handicaps.
+0. **Board iPads** (useful for every tournament, so first) plus atomic calling, `called_at` alerts and
+   walkover/void results.
+1. **Accounts and roles** (sign-in, player profile linking, admin-only attendance, audit log).
+2. Seasons and nights, season settings, season table.
+3. Attendance statuses (admin), matches/marks targets and the night scheduler (plan, run, repair).
+4. Night finale and bonuses, divisions.
+5. Season extras: season stats page, records, TV slides, automatic handicaps, **self check-in**.
 
 ## Review: gaps and risks (to settle before building)
 
@@ -225,10 +246,10 @@ all scoring happens there. This works for ordinary tournaments too, so it can be
 6. **"Called" has no clock.** Nothing records when a match was called, so a player who's at the bar
    can hold a board for ages. *Decision:* store `called_at`; alert after N minutes ("Board 3 called 6
    min ago, not started"); one tap to **skip** (put back in queue) or **swap a player**.
-7. **Who is allowed to act for whom.** "Me" is just a name tapped on a phone – anyone can check
-   anyone in or request "can't make it". *Decision:* each player gets a **personal link/PIN** for
-   self-service; anything else needs the admin. Admin actions get an **audit log** (who changed a
-   score, a status or a call, and when) – important once season points are at stake.
+7. **Who is allowed to act for whom.** "Me" is just a name tapped on a phone. *Decision:* leagues
+   and bigger events use **accounts linked to player profiles** with roles; **attendance is
+   admin-only**; self check-in comes later, opening 30 minutes before a player's first match. Admin
+   actions get an **audit log** – important once season points are at stake.
 8. **Results changed after a night closes.** *Decision:* the season table is always **calculated**,
    never stored, so a correction flows through automatically; closed nights lock after N days with an
    admin override that's logged.
