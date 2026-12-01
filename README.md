@@ -84,3 +84,9 @@ src/pages/Scorer.tsx   bull-up, scoring keypad, history/corrections, match summa
 ```
 
 Not in v1: sets format, double-in, league seasons (planned – see [docs/LEAGUE_PLAN.md](docs/LEAGUE_PLAN.md)).
+
+## Usage warnings (free plan)
+
+Run `supabase/migrations/006_usage.sql` (setup part 6). The twice-weekly GitHub job then checks database size and monthly active users.
+Above 70% of a free-plan limit it opens a GitHub issue assigned to the repo owner, and GitHub emails you. If the issue is already open, it adds a comment instead.
+Egress and realtime messages can only be seen in Supabase → Organization → Usage. Supabase emails the billing address itself once a quota is exceeded.

@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: write
+  issues: write
 
 concurrency:
   group: keepalive
@@ -27,6 +28,23 @@ jobs:
       - run: npm ci
       - name: Ping and health-check Supabase
         run: node scripts/keepalive.mjs
+      - name: Check usage against the free plan
+        id: usage
+        run: node scripts/usage.mjs
+      - name: Email the owner if close to a limit (via a GitHub issue)
+        if: steps.usage.outputs.warn == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="⚠️ DartsApp is close to a Supabase free-plan limit"
+          [ "${{ steps.usage.outputs.critical }}" = "true" ] && title="🛑 DartsApp is about to hit a Supabase free-plan limit"
+          existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --label usage-warning --state open --json number -q '.[0].number')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body-file usage-report.md
+          else
+            gh label create usage-warning --repo "$GITHUB_REPOSITORY" --color D93F0B --description "Supabase usage warnings" 2>/dev/null || true
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --label usage-warning --assignee "$GITHUB_REPOSITORY_OWNER" --body-file usage-report.md
+          fi
       - name: Backup (only if SUPABASE_SECRET_KEY and BACKUP_PASSPHRASE secrets are set)
         env:
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
