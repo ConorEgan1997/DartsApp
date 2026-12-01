@@ -10,10 +10,11 @@ import { BOARDS, LeaderCard, useTournamentStats } from '../components/Leaderboar
 import { Bracket } from './KnockoutPage';
 import { Logo } from '../components/Logo';
 import { Spinner, cx } from '../components/ui';
+import { QR, joinLink } from '../components/QR';
 
-type Slide = 'live' | 'groups' | 'bracket' | 'leaders' | 'next' | 'champion';
+type Slide = 'live' | 'groups' | 'bracket' | 'leaders' | 'next' | 'champion' | 'join';
 const SLIDE_SECONDS = 15;
-const LABEL: Record<Slide, string> = { live: 'Live', groups: 'Groups', bracket: 'Knockout', leaders: 'Leaders', next: 'Up next', champion: 'Champion' };
+const LABEL: Record<Slide, string> = { join: 'Follow live', live: 'Live', groups: 'Groups', bracket: 'Knockout', leaders: 'Leaders', next: 'Up next', champion: 'Champion' };
 
 export default function TvMode() {
   const { id = '' } = useParams();
@@ -38,6 +39,7 @@ function Tv({ s }: { s: TournamentStore }) {
     if (hasKo) rest.push('bracket');
     rest.push('leaders');
     if (upcoming.length) rest.push('next');
+    if (d.tournament.status !== 'complete') rest.push('join');
     return live.length ? rest.flatMap((r) => ['live' as Slide, r]) : rest;
   }, [live.length > 0, hasKo, upcoming.length > 0, d.tournament.status, d.groups.length]);
   const portrait = usePortrait();
@@ -77,6 +79,7 @@ function Tv({ s }: { s: TournamentStore }) {
           <div className="text-[max(12px,calc(var(--u)*1.5))] uppercase tracking-widest text-white/50">Join with code</div>
           <div className="font-display text-[calc(var(--u)*5)] font-extrabold leading-none tracking-[0.2em] text-oche-400">{d.tournament.code}</div>
         </div>
+        <div className="rounded-[calc(var(--u)*0.8)] bg-white p-[calc(var(--u)*0.4)]" title="Scan to join"><QR text={joinLink(d.tournament.code)} size={0} className="h-[calc(var(--u)*11)] w-[calc(var(--u)*11)] min-h-[64px] min-w-[64px]" /></div>
         <div className="hidden text-right font-display text-[calc(var(--u)*4)] tabular sm:block">{new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}</div>
       </header>
 
@@ -88,6 +91,17 @@ function Tv({ s }: { s: TournamentStore }) {
           {slide === 'leaders' && <LeadersSlide s={s} />}
           {slide === 'next' && <NextSlide s={s} upcoming={upcoming.slice(0, 8)} />}
           {slide === 'champion' && <ChampionSlide s={s} />}
+          {slide === 'join' && (
+            <div className="flex h-full items-center justify-center gap-[5vw]">
+              <div className="rounded-[calc(var(--u)*2)] bg-white p-[calc(var(--u)*1.5)]"><QR text={joinLink(d.tournament.code)} size={0} className="h-[calc(var(--u)*58)] w-[calc(var(--u)*58)]" /></div>
+              <div>
+                <div className="font-display text-[calc(var(--u)*7)] font-extrabold leading-none">Scan to follow live</div>
+                <p className="mt-[calc(var(--u)*2)] text-[max(14px,calc(var(--u)*2.6))] text-white/60">Scores, tables, stats – and mark a match from your phone.</p>
+                <div className="mt-[calc(var(--u)*3)] text-[max(12px,calc(var(--u)*2))] uppercase tracking-[0.3em] text-white/45">or enter code</div>
+                <div className="font-display text-[calc(var(--u)*12)] font-extrabold leading-none tracking-[0.15em] text-oche-400">{d.tournament.code}</div>
+              </div>
+            </div>
+          )}
         </div>
       </main>
 

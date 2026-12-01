@@ -1,8 +1,9 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { NavLink, Navigate, Route, Routes, useParams } from 'react-router-dom';
 import { memberships } from '../lib/backend';
 import { useRole, useTournament } from '../lib/store';
-import { Button, Spinner, cx, toastOk } from '../components/ui';
+import { Button, Modal, Spinner, cx, toastOk } from '../components/ui';
+import { QR, joinLink, tvLink } from '../components/QR';
 import { TopBar } from '../components/TopBar';
 import { SyncBadge } from '../components/SyncBadge';
 import Overview from './Overview';
@@ -20,6 +21,7 @@ export default function TournamentLayout() {
   const s = useTournament(id);
   const { isAdmin, canScore } = useRole(id);
   const d = s.data;
+  const [inviteOpen, setInviteOpen] = useState(false); // hooks must come before any early return
 
   useEffect(() => {
     if (d) { const m = memberships.get(id); if (m && m.name !== d.tournament.name) memberships.save({ ...m, name: d.tournament.name }); }
@@ -34,14 +36,7 @@ export default function TournamentLayout() {
     </div>
   );
 
-  const share = async () => {
-    const url = `${location.origin}${location.pathname}#/join/${d.tournament.code}`;
-    const text = `Join ${d.tournament.name} on Oche – code ${d.tournament.code}`;
-    try {
-      if (navigator.share) await navigator.share({ title: d.tournament.name, text, url });
-      else { await navigator.clipboard.writeText(`${text}\n${url}`); toastOk('Invite link copied'); }
-    } catch { /* cancelled */ }
-  };
+  const share = () => setInviteOpen(true);
 
   const tabs: [string, string][] = [['', 'Overview']];
   if (d.tournament.status === 'setup') { if (isAdmin) tabs.push(['setup', 'Setup']); }
@@ -65,6 +60,9 @@ export default function TournamentLayout() {
           ))}
         </div>
       </nav>
+      <Modal open={inviteOpen} onClose={() => setInviteOpen(false)} title="Invite & TV">
+        <InviteSheet code={d.tournament.code} name={d.tournament.name} />
+      </Modal>
       <main className="mx-auto max-w-5xl px-4 pb-24 pt-4">
         <Routes>
           <Route index element={<Overview s={s} />} />
@@ -76,6 +74,33 @@ export default function TournamentLayout() {
           <Route path="admin" element={isAdmin ? <AdminPage s={s} /> : <Navigate to=".." />} />
         </Routes>
       </main>
+    </div>
+  );
+}
+
+function InviteSheet({ code, name }: { code: string; name: string }) {
+  const copy = async (text: string, what: string) => { try { await navigator.clipboard.writeText(text); toastOk(`${what} copied`); } catch { /* ignore */ } };
+  const nativeShare = async () => {
+    try { await navigator.share?.({ title: name, text: `Join ${name} – code ${code}`, url: joinLink(code) }); } catch { /* cancelled */ }
+  };
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-col items-center">
+        <div className="rounded-2xl bg-white p-2"><QR text={joinLink(code)} size={200} /></div>
+        <p className="mt-2 text-sm text-white/60">Friends scan this to join</p>
+        <div className="font-display text-4xl font-extrabold tracking-[0.25em] text-oche-400">{code}</div>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        {'share' in navigator && <Button variant="primary" onClick={nativeShare}>Share link</Button>}
+        <Button onClick={() => copy(`Join ${name} – code ${code}\n${joinLink(code)}`, 'Invite link')}>Copy invite link</Button>
+      </div>
+      <div className="rounded-xl border border-white/10 bg-board-800 p-3">
+        <div className="text-sm font-semibold">📺 Put it on a TV</div>
+        <p className="mt-1 text-xs text-white/55">Open this address in the TV's web browser (smart TV, Google TV, Fire TV, console or laptop). It joins and goes straight to TV mode.</p>
+        <div className="mt-2 break-all rounded-lg bg-board-950 px-2 py-1.5 font-mono text-xs text-oche-400">{tvLink(code)}</div>
+        <Button className="mt-2 w-full" onClick={() => copy(tvLink(code), 'TV link')}>Copy TV link</Button>
+        <p className="mt-2 text-xs text-white/40">Or mirror a phone/laptop: Android “Cast screen” / “Smart View”, iPhone “Screen Mirroring”, Chrome ⋮ → Cast.</p>
+      </div>
     </div>
   );
 }
