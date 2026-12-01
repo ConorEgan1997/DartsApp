@@ -87,9 +87,14 @@ change it at any time, before or during the night:
 | **Here** (checked in) | Available to play and mark. |
 | **Arriving late** (with an ETA, e.g. 21:00) | Fixtures planned for after the ETA; never called before they check in. |
 | **On a break** ("back in 10") | Temporarily skipped for playing and marking; their next match waits. |
-| **Left early** (from a time) | Remaining matches handled by the early-leaver setting (void / awarded / re-paired). |
+| **Leaving early** (requested, with a leave-by time, e.g. 22:00) | Coming, but must go at a set time. Their matches and marks are **front-loaded** so they're done before then; if their target can't fit, the scheduler suggests a lower target for them. |
+| **Left early** (unplanned, from a time) | Remaining matches handled by the early-leaver setting (void / awarded / re-paired). |
 | **No-show** | Removed from tonight's schedule; their opponents get new opponents (see below). |
 | **Not attending** | Told us in advance; never scheduled. Counts for absences per the season setting. |
+
+Players can **request** a status from their phone ahead of the night or on it ("Arriving late, about
+21:00", "Have to leave by 22:00", "Can't make it"). Requests appear in the command centre to approve
+in one tap (or are accepted automatically – a season setting).
 
 Statuses show on the command centre, the TV check-in slide and each player's phone.
 
@@ -113,7 +118,8 @@ Instead of a fixed round-robin, a league night gets a **schedule built from who'
 - lays the matches out in **waves the size of the number of boards**, so nobody plays twice in a row
   while others are waiting, and each player gets roughly even gaps between matches;
 - plans each match's **marker** so marks are spread to targets and nobody marks right before they play;
-- puts late arrivals' matches after their ETA;
+- puts late arrivals' matches after their ETA, and **front-loads** anyone leaving early so all their
+  matches (and marks) finish before their leave-by time – a player can be both, e.g. 20:30–22:00;
 - gives an **estimated finish time** (boards × typical match length), and warns if the night won't fit
   ("Finishes ~23:40 – over your 23:00 close; drop to 3 matches each?").
 
@@ -152,6 +158,7 @@ per-player *matches x/y · marks x/y*, the projected timeline per board, and the
 | Absences | Best N of M nights · Average per night attended (min nights to qualify) · All nights count | Best N (N = 75% of nights) |
 | Early leavers | Void remaining matches · Award them to the opponents · Admin decides each time | Void |
 | Late arrivals | Join smallest group · Join a new group if enough · Not allowed after start | Join smallest group |
+| Attendance requests from players | Need admin approval · Accepted automatically | Need approval |
 | Divisions | One table · 2–4 divisions with promotion/relegation (N up/down per season or per month) | One table |
 | Handicaps | Off · Fixed per player · Automatic from rating | Off |
 | Handicap matches in stats | Excluded (as now) · Included | Excluded |
