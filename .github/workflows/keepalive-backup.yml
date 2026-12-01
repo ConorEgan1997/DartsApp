@@ -1,0 +1,50 @@
+name: Keep Supabase awake + backup
+
+# Free Supabase projects pause after a week without activity. This runs twice a week.
+# It also commits a timestamp (and an encrypted backup if set up), which keeps this
+# scheduled workflow from being switched off by GitHub after 60 days of no repo activity.
+on:
+  schedule:
+    - cron: '17 6 * * 1,4'   # Mondays and Thursdays, 06:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: keepalive
+  cancel-in-progress: false
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Ping and health-check Supabase
+        run: node scripts/keepalive.mjs
+      - name: Backup (only if SUPABASE_SECRET_KEY and BACKUP_PASSPHRASE secrets are set)
+        env:
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          if [ -z "$SUPABASE_SECRET_KEY" ] || [ -z "$BACKUP_PASSPHRASE" ]; then
+            echo "Backup secrets not set – skipping backup (keep-alive still ran)."
+            exit 0
+          fi
+          node scripts/backup.mjs
+          gpg --batch --yes --pinentry-mode loopback --passphrase "$BACKUP_PASSPHRASE" \
+              --symmetric --cipher-algo AES256 -o backups/dartsapp-backup.json.gpg backups/dartsapp-backup.json
+          rm backups/dartsapp-backup.json
+      - name: Record run
+        run: |
+          date -u +"%Y-%m-%dT%H:%M:%SZ" > backups/last-run.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add backups/
+          git commit -m "Keep-alive $(cat backups/last-run.txt)" || echo "nothing to commit"
+          git push

@@ -2,6 +2,7 @@
 // and exposes every action. Writes are optimistic, then persisted.
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { backend, keyOf, memberships, type Row, type Table } from './backend';
+import { Outbox, type Op } from './outbox';
 import { evalVisit, type MatchState } from './scoring';
 import { stateFor } from './stats';
 import { blankMatch, buildGroupFixtures, buildKnockout, finalMatch, groupName, progressBracket, shuffleGroupFixtures, uid } from './tournament';
@@ -22,51 +23,60 @@ export class TournamentStore {
   private listeners = new Set<Listener>();
   private unsub: (() => void) | null = null;
   version = 0;
-  constructor(public id: string) {}
+  constructor(public id: string) {
+    this.outbox = new Outbox(`oche-outbox-${id}`, this.execOp, {
+      onChange: () => this.emit(),
+      onRejected: (_op, e) => {
+        const msg = e?.message || String(e);
+        toast(/row-level security|Only the marker|permission denied/i.test(msg) ? "Not saved: this phone isn't allowed to change that (not the marker any more?)" : msg);
+        this.reload();
+      },
+      online: () => typeof navigator === 'undefined' || navigator.onLine,
+    }, { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => localStorage.setItem(k, v) });
+  }
 
   subscribe = (l: Listener) => { this.listeners.add(l); return () => this.listeners.delete(l); };
   private emit() { this.version++; this.listeners.forEach((l) => l()); }
 
   async start() {
     await this.reload();
+    this.outbox.kick(); // send anything left over from last time (app closed while offline)
     this.unsub = backend.subscribe(this.id, (table, event, row) => this.applyRemote(table, event, row));
-    const onVis = () => { if (document.visibilityState === 'visible') this.reload(); };
+    const onVis = () => { if (document.visibilityState === 'visible') { this.outbox.kick(); this.reload(); } };
+    const onOnline = () => { this.outbox.kick(); this.reload(); };
     document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('online', onOnline);
     const prev = this.unsub;
-    this.unsub = () => { prev(); document.removeEventListener('visibilitychange', onVis); };
+    this.unsub = () => { prev(); document.removeEventListener('visibilitychange', onVis); window.removeEventListener('online', onOnline); };
   }
   stop() { this.unsub?.(); }
 
-  /** Writes run one at a time, in order, in the background. The UI never waits for them. */
-  private queue: Promise<void> = Promise.resolve();
-  pending = 0;
+  /** Every change is saved on this device first, then sent in order; nothing is lost offline. */
+  outbox: Outbox;
   /** Matches this device is marking: their realtime echoes are ignored (this device is the source of truth). */
   owned = new Set<string>();
 
-  enqueue(fn: () => Promise<unknown>): Promise<void> {
-    this.pending++;
-    const p = this.queue.then(fn).then(
-      () => { this.pending--; },
-      async (e: any) => {
-        this.pending--;
-        const msg = e?.message || String(e);
-        toast(/row-level security|Only the marker/i.test(msg) ? "Not saved: this phone isn't the marker for that match any more" : msg);
-        await this.reload(true);
-      },
-    );
-    this.queue = p;
-    return p;
-  }
-  /** Resolves once every queued write has been saved. */
-  flush() { return this.queue; }
+  private execOp = async (op: Op) => {
+    if (op.kind === 'insert') return backend.insert(op.table as Table, op.rows);
+    if (op.kind === 'update') return backend.update(op.table as Table, op.key, op.patch);
+    if (op.kind === 'remove') return backend.remove(op.table as Table, op.key);
+    if (op.kind === 'release') return backend.releaseMatch(op.matchId);
+  };
+  /** Wait for queued saves, but never hang the caller when offline. */
+  settle(ms = 4000) { return Promise.race([this.outbox.whenIdle(), new Promise<void>((r) => setTimeout(r, ms))]); }
 
-  async reload(skipWait = false) {
-    if (!skipWait) await this.queue;
+  async reload() {
     try {
       await backend.init();
-      this.data = await backend.load(this.id);
+      const fresh = await backend.load(this.id);
+      this.data = fresh;
+      // put back everything not yet saved, so unsent scores never disappear from the screen
+      for (const q of this.outbox.queue) this.applyOp(q.op);
       this.error = null;
-    } catch (e: any) { this.error = e.message; }
+    } catch (e: any) {
+      // offline with nothing loaded yet: keep whatever we had
+      if (!this.data) this.error = e.message;
+    }
     this.loading = false;
     this.emit();
   }
@@ -118,26 +128,28 @@ export class TournamentStore {
     this.emit();
   }
 
-  /** Optimistic writes: applied locally at once, persisted through the queue. */
-  insert(table: Table, rows: Row[]) {
-    rows.forEach((r) => this.apply(table, 'INSERT', r));
-    return this.enqueue(() => backend.insert(table, rows));
-  }
-  update(table: Table, key: Row, patch: Row) {
-    if (table === 'tournaments') this.apply(table, 'UPDATE', patch);
-    else {
-      const k = tableKey[table as Exclude<Table, 'tournaments'>];
-      (this.data![k] as Row[]).filter((r) => Object.entries(key).every(([kk, v]) => r[kk] === v)).forEach((r) => this.apply(table, 'UPDATE', { ...r, ...patch }));
+  /** Apply a queued change to the local copy only. */
+  private applyOp(op: Op) {
+    if (!this.data) return;
+    if (op.kind === 'release') { const m = this.match(op.matchId); if (m) this.apply('matches', 'UPDATE', { ...m, marker_id: null, marker_name: null, marker_seen_at: null }); return; }
+    const table = op.table as Table;
+    if (op.kind === 'insert') { op.rows.forEach((r) => this.apply(table, 'INSERT', r)); return; }
+    if (table === 'tournaments') { if (op.kind === 'update') this.apply(table, 'UPDATE', op.patch); return; }
+    if (table === 'players') {
+      if (op.kind === 'update') this.data = { ...this.data, players: this.data.players.map((p) => (p.id === op.key.id ? { ...p, ...op.patch } : p)) };
+      return;
     }
-    return this.enqueue(() => backend.update(table, key, patch));
+    const k = tableKey[table as Exclude<Table, 'tournaments'>];
+    const hits = (this.data[k] as Row[]).filter((r) => Object.entries(op.key).every(([kk, v]) => r[kk] === v));
+    hits.forEach((r) => this.apply(table, op.kind === 'update' ? 'UPDATE' : 'DELETE', op.kind === 'update' ? { ...r, ...op.patch } : r));
   }
-  remove(table: Table, key: Row) {
-    if (table !== 'tournaments') {
-      const k = tableKey[table as Exclude<Table, 'tournaments'>];
-      (this.data![k] as Row[]).filter((r) => Object.entries(key).every(([kk, v]) => r[kk] === v)).forEach((r) => this.apply(table, 'DELETE', r));
-    }
-    return this.enqueue(() => backend.remove(table, key));
-  }
+  private queueOp(op: Op) { this.applyOp(op); this.outbox.push(op); }
+
+  /** Optimistic writes: applied locally at once, saved on the device, sent in order. */
+  // (they resolve at once: the change is already on screen and safely queued)
+  insert(table: Table, rows: Row[]) { this.queueOp({ kind: 'insert', table, rows }); return Promise.resolve(); }
+  update(table: Table, key: Row, patch: Row) { this.queueOp({ kind: 'update', table, key, patch }); return Promise.resolve(); }
+  remove(table: Table, key: Row) { this.queueOp({ kind: 'remove', table, key }); return Promise.resolve(); }
 
   get t() { return this.data!.tournament; }
   get cfg() { return this.data!.tournament.config; }
@@ -153,7 +165,7 @@ export class TournamentStore {
     const d = this.data!;
     const p: Player = existing ?? { id: uid(), name: name.trim() };
     if (d.entrants.some((e) => e.player_id === p.id)) throw new Error(`${p.name} is already in this tournament`);
-    if (!existing) await backend.insert('players', [p]);
+    if (!existing) this.outbox.push({ kind: 'insert', table: 'players', rows: [p] });
     this.data = { ...d, players: [...d.players.filter((x) => x.id !== p.id), p] };
     const seed = Math.max(0, ...d.entrants.map((e) => e.seed)) + 1;
     await this.insert('tournament_players', [{ tournament_id: this.id, player_id: p.id, seed, group_id: null, group_pos: 0 }]);
@@ -162,7 +174,7 @@ export class TournamentStore {
   async renamePlayer(pid: string, name: string) {
     this.data = { ...this.data!, players: this.data!.players.map((p) => (p.id === pid ? { ...p, name } : p)) };
     this.emit();
-    await this.enqueue(() => backend.update('players', { id: pid }, { name }));
+    this.outbox.push({ kind: 'update', table: 'players', key: { id: pid }, patch: { name } });
   }
 
   async setGroupCount(n: number) {
@@ -265,7 +277,8 @@ export class TournamentStore {
 
   /** Claim the match for this device. Throws if another device is actively marking (unless an admin forces). */
   async claimMatch(matchId: string, name: string, force = false) {
-    await this.flush();
+    await this.settle();
+    if (this.outbox.offline) throw new Error("You're offline – connect to start marking");
     const patch = await backend.claimMatch(matchId, name, force);
     this.apply('matches', 'UPDATE', { ...this.match(matchId), ...patch });
     this.owned.add(matchId);
@@ -274,16 +287,15 @@ export class TournamentStore {
   heartbeat(matchId: string, name: string) {
     const m = this.match(matchId);
     if (!m || !this.isMarker(m)) return;
-    this.enqueue(async () => {
-      const patch = await backend.claimMatch(matchId, name, false);
+    // best effort: a missed heartbeat while offline doesn't matter (the claim lasts 2 minutes)
+    backend.claimMatch(matchId, name, false).then((patch) => {
       if (this.data) this.data = { ...this.data, matches: this.data.matches.map((x) => (x.id === matchId ? { ...x, ...patch } : x)) };
-    });
+    }).catch(() => {});
   }
   releaseMatch(matchId: string) {
     this.owned.delete(matchId);
     const m = this.match(matchId);
-    if (m) this.apply('matches', 'UPDATE', { ...m, marker_id: null, marker_name: null, marker_seen_at: null });
-    return this.enqueue(() => backend.releaseMatch(matchId));
+    this.queueOp({ kind: 'release', matchId });
   }
 
   // ------------------------------------------------------------ scoring

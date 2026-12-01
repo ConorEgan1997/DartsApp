@@ -4,6 +4,7 @@ import { memberships } from '../lib/backend';
 import { useRole, useTournament } from '../lib/store';
 import { Button, Spinner, cx, toastOk } from '../components/ui';
 import { TopBar } from '../components/TopBar';
+import { SyncBadge } from '../components/SyncBadge';
 import Overview from './Overview';
 import GroupsPage from './GroupsPage';
 import KnockoutPage from './KnockoutPage';
@@ -50,10 +51,10 @@ export default function TournamentLayout() {
   return (
     <div className="min-h-screen board-bg">
       <TopBar title={d.tournament.name} back="/" sub={STAGE[d.tournament.status]}
-        right={<button onClick={share} className="rounded-xl border border-oche-500/40 bg-oche-500/10 px-3 py-1.5 text-right">
+        right={<><SyncBadge s={s} /><button onClick={share} className="rounded-xl border border-oche-500/40 bg-oche-500/10 px-3 py-1.5 text-right">
           <div className="text-[10px] uppercase tracking-wide text-oche-400">Code · share</div>
           <div className="font-display text-lg font-bold tracking-[0.2em] leading-none">{d.tournament.code}</div>
-        </button>} />
+        </button></>} />
       <nav className="sticky top-[61px] z-20 border-b border-white/5 bg-board-950/90 backdrop-blur">
         <div className="no-scrollbar mx-auto flex max-w-5xl gap-1 overflow-x-auto px-3 py-2">
           {tabs.map(([to, label]) => (

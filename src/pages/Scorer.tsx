@@ -5,6 +5,7 @@ import { canFinishOneDart, checkoutRoute, dartLabel, dartValue, evalVisit, IMPOS
 import { computeStats, fmt, matchPlayerStats } from '../lib/stats';
 import { roundLabel } from '../lib/tournament';
 import type { Dart, Match, Visit } from '../lib/types';
+import { SyncBadge } from '../components/SyncBadge';
 import { Button, Input, Modal, Segmented, Spinner, cx, tapGuard, toastErr, useConfirm } from '../components/ui';
 
 type Mode = 'total' | 'darts';
@@ -334,6 +335,7 @@ function Live({ s, m, st, back }: { s: TournamentStore; m: Match; st: MatchState
         <div className="flex-1 text-center text-xs uppercase tracking-widest text-white/45">
           {stageText(s, m)} · Leg {legNo} · First to {st.legsToWin}{m.board ? ` · Board ${m.board}` : ''}
         </div>
+        <SyncBadge s={s} />
         <button onClick={() => setHistory(true)} className="rounded-lg bg-board-800 px-2.5 py-1 text-xs text-white/70">Visits</button>
       </div>
 

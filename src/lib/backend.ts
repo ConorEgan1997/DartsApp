@@ -58,8 +58,8 @@ class SupabaseBackend implements Backend {
     return this.ok(await this.sb.rpc('claim_match', { p_match: matchId, p_name: name, p_force: force })) as any;
   }
   async releaseMatch(matchId: string) { this.ok(await this.sb.rpc('release_match', { p_match: matchId })); }
-  private ok<T>(r: { data: T; error: any }): T {
-    if (r.error) throw new Error(r.error.message);
+  private ok<T>(r: { data: T; error: any; status?: number }): T {
+    if (r.error) throw Object.assign(new Error(r.error.message || 'Request failed'), { code: r.error.code, status: r.status });
     return r.data;
   }
   async createTournament(name: string, pin: string, config: TournamentConfig) {
@@ -139,6 +139,10 @@ class LocalBackend implements Backend {
   })();
   async init() {}
   me() { return this.deviceId; }
+  /** ?local&net simulates a network: writes fail like a real dropped connection while the browser is offline. */
+  private net() {
+    if (typeof location !== 'undefined' && /[?&]net\b/.test(location.search) && typeof navigator !== 'undefined' && !navigator.onLine) throw new TypeError('Failed to fetch');
+  }
   async claimMatch(matchId: string, name: string, force: boolean) {
     const db = this.read();
     const m = db.matches.find((x) => x.id === matchId);
@@ -150,6 +154,7 @@ class LocalBackend implements Backend {
     return patch;
   }
   async releaseMatch(matchId: string) {
+    this.net();
     const db = this.read();
     const m = db.matches.find((x) => x.id === matchId);
     if (!m || (m.marker_id && m.marker_id !== this.deviceId)) return;
@@ -188,6 +193,7 @@ class LocalBackend implements Backend {
     return { tournaments: db.tournaments.filter((t) => tids.has(t.id)) as any, matches, legs: db.legs.filter((l) => mids.has(l.match_id)) as any, visits: db.visits.filter((v) => mids.has(v.match_id)) as any };
   }
   async insert(table: Table, rows: Row[]) {
+    this.net();
     const db = this.read();
     for (const r of rows) {
       const k = keyOf(table, r);
@@ -197,12 +203,14 @@ class LocalBackend implements Backend {
     this.write(db); rows.forEach((r) => this.emit(table, 'INSERT', r));
   }
   async update(table: Table, m: Row, patch: Row) {
+    this.net();
     const db = this.read();
     const changed: Row[] = [];
     db[table] = db[table].map((r) => (this.matches(r, m) ? (changed.push({ ...r, ...patch }), { ...r, ...patch }) : r));
     this.write(db); changed.forEach((r) => this.emit(table, 'UPDATE', r));
   }
   async remove(table: Table, m: Row) {
+    this.net();
     const db = this.read();
     const gone = db[table].filter((r) => this.matches(r, m));
     db[table] = db[table].filter((r) => !this.matches(r, m));
