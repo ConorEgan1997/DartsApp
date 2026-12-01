@@ -5,6 +5,7 @@ import { MatchCard } from '../components/MatchCard';
 import { BOARDS, LeaderCard, useTournamentStats } from '../components/Leaderboard';
 import { Card, Empty, SectionTitle } from '../components/ui';
 import { BoardsPanel, WhoAmI } from '../components/Boards';
+import { SummaryCardButton } from '../components/SummaryCard';
 
 export default function Overview({ s }: { s: TournamentStore }) {
   const d = s.data!;
@@ -26,6 +27,7 @@ export default function Overview({ s }: { s: TournamentStore }) {
           <div className="font-display text-5xl font-extrabold">{s.name(d.tournament.winner_id)}</div>
           {f && <div className="mt-1 text-white/60">beat {s.name(f.winner_id === f.player1_id ? f.player2_id : f.player1_id)} {Math.max(f.p1_legs, f.p2_legs)}–{Math.min(f.p1_legs, f.p2_legs)} in the final</div>}
           {plateF?.status === 'complete' && <div className="mt-2 text-sm text-white/60">Plate winner: <b>{s.name(plateF.winner_id)}</b></div>}
+          <SummaryCardButton s={s} className="mt-4" />
         </Card>
       )}
 

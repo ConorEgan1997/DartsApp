@@ -152,6 +152,8 @@ export class TournamentStore {
   remove(table: Table, key: Row) { this.queueOp({ kind: 'remove', table, key }); return Promise.resolve(); }
 
   get t() { return this.data!.tournament; }
+  /** Starting score for a player in this tournament (handicaps can change it). */
+  startFor(pid: string) { return this.cfg.handicaps?.[pid] ?? this.cfg.startScore; }
   get cfg() { return this.data!.tournament.config; }
 
   // ------------------------------------------------------------ setup

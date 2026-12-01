@@ -114,3 +114,25 @@ describe('12-player acceptance scenario', () => {
     expect(all.some((s) => s.highestCheckout > 0)).toBe(true);
   });
 });
+
+import { nightSummary } from '../src/lib/stats';
+describe('end-of-night summary', () => {
+  it('names the champion and gives awards that match the stats', async () => {
+    // reuse the acceptance scenario by running it again inline is heavy; build a tiny tournament instead
+    const { blankMatch, defaultConfig } = await import('../src/lib/tournament');
+    const cfg = defaultConfig();
+    const t = { id: 't', name: 'Mini', code: 'X', status: 'complete' as const, config: cfg, winner_id: 'A', created_at: '2026-12-20T19:00:00Z' };
+    const f = { ...blankMatch({ tournament_id: 't', stage: 'ko', round: 'F', best_of: 1, player1_id: 'A', player2_id: 'B' }), id: 'f', bull_up_winner_id: 'A', status: 'complete' as const, winner_id: 'A', p1_legs: 1, p2_legs: 0, completed_at: '2026-12-20T22:00:00Z' };
+    let seq = 0;
+    const v = (p: string, total: number, extra = {}) => ({ id: 'v' + seq, match_id: 'f', tournament_id: 't', leg_no: 1, seq: seq++, player_id: p, darts: null, total, darts_used: 3, dbl_attempts: 0, ...extra });
+    const visits = [v('A', 180), v('B', 60), v('A', 180), v('B', 100), v('A', 141, { darts_used: 3, dbl_attempts: 1 })];
+    const s = nightSummary({ tournament: t, players: [], groups: [], entrants: [{ tournament_id: 't', player_id: 'A', seed: 1, group_id: null, group_pos: 0 }, { tournament_id: 't', player_id: 'B', seed: 2, group_id: null, group_pos: 0 }], matches: [f], legs: [], visits } as any);
+    expect([s.champion, s.runnerUp, s.finalScore, s.matches, s.legs, s.darts, s.n180]).toEqual(['A', 'B', '1–0', 1, 1, 15, 2]);
+    const a = Object.fromEntries(s.awards.map((x) => [x.title, [x.playerId, x.value]]));
+    expect(a['Best average']).toEqual(['A', '167.00']);
+    expect(a['Highest checkout']).toEqual(['A', '141']);
+    expect(a['Most 180s']).toEqual(['A', '2']);
+    expect(a['Best leg']).toEqual(['A', '9 darts']);
+    expect(a['Ton machine']).toEqual(['A', '3 tons']);
+  });
+});

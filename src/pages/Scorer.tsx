@@ -7,6 +7,7 @@ import { roundLabel } from '../lib/tournament';
 import type { Dart, Match, Visit } from '../lib/types';
 import { SyncBadge } from '../components/SyncBadge';
 import { WinChance } from '../components/WinChance';
+import { LegChart } from '../components/LegChart';
 import { useRatings } from '../lib/useRatings';
 import { Button, Input, Modal, Segmented, Spinner, cx, tapGuard, toastErr, useConfirm } from '../components/ui';
 
@@ -142,6 +143,9 @@ function Spectate({ s, m, st, back, defaultName }: { s: TournamentStore; m: Matc
             <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Your name" />
             <Button variant="primary" className="mt-3 w-full py-3 text-base" disabled={busy || !name.trim()} onClick={() => claim(false)}>Start marking</Button>
           </div>
+        )}
+        {st.currentLeg && st.currentLeg.visits.length > 0 && (
+          <div className="mt-4 rounded-2xl border border-white/5 bg-board-900 p-3"><LegChart st={st} name={s.name} start={(pid) => s.startFor(pid)} initialLeg={st.currentLeg.legNo} /></div>
         )}
         {st.currentLeg && <RecentVisits s={s} m={m} st={st} />}
       </div>
@@ -589,6 +593,10 @@ function Summary({ s, m, st, back, canEdit }: { s: TournamentStore; m: Match; st
               <span className="text-left font-display text-lg tabular">{f(p1)}</span><span className="self-center text-[11px] uppercase text-white/40">{label}</span><span className="text-right font-display text-lg tabular">{f(p2)}</span>
             </div>
           ))}
+        </div>
+        <div className="mt-4 rounded-2xl border border-white/5 bg-board-900 p-3 text-left">
+          <div className="mb-2 text-xs uppercase tracking-wide text-white/45">How each leg went</div>
+          <LegChart st={st} name={s.name} start={(pid) => s.startFor(pid)} />
         </div>
         <div className="mt-6 space-y-2">
           {next && <Button variant="primary" className="w-full py-3" onClick={() => nav(`/t/${s.id}/match/${next.id}`)}>Next match: {s.name(next.player1_id)} v {s.name(next.player2_id)}</Button>}

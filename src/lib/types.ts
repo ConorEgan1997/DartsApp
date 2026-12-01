@@ -31,6 +31,8 @@ export interface TournamentConfig {
   thirdPlace: boolean;
   plate: boolean;                // plate knockout for non-qualifiers
   seedingMethod: 'serpentine' | 'straight';
+  /** Handicaps: a player's own starting score (e.g. 401 instead of 501) */
+  handicaps?: Record<string, number>;
   /** Board names, e.g. ['1','2','3'] (board caller) */
   boards?: string[];
   /** Automatically call the next match to a board when it frees up */

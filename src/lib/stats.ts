@@ -153,3 +153,57 @@ export function headToHead(playerId: string, inputs: MatchInput[], legs: LegRow[
   }
   return out.sort((a, b) => b.played - a.played || b.won - a.won);
 }
+
+// ---------------------------------------------------------------- end-of-night summary
+import { finalMatch as _finalMatch } from './tournament';
+import type { TournamentData as _TD } from './types';
+
+export interface Award { title: string; playerId: string; value: string }
+export interface NightSummary {
+  name: string; date: string;
+  champion: string | null; runnerUp: string | null; finalScore: string | null;
+  matches: number; legs: number; darts: number; n180: number;
+  awards: Award[];
+}
+
+/** Everything on the shareable summary card, from the tournament's own data. */
+export function nightSummary(d: _TD): NightSummary {
+  const inputs = d.matches.map((match) => ({ match, tournament: d.tournament }));
+  const all = [...computeStats(inputs, d.legs, d.visits, d.entrants.map((e) => e.player_id)).values()];
+  const f = _finalMatch(d.matches);
+  const done = f && f.status === 'complete' && f.winner_id;
+  const best = <T,>(rows: PlayerStats[], key: (s: PlayerStats) => number, ok: (s: PlayerStats) => boolean, lowest = false) =>
+    rows.filter(ok).sort((a, b) => (lowest ? key(a) - key(b) : key(b) - key(a)))[0];
+  const awards: Award[] = [];
+  const add = (title: string, s: PlayerStats | undefined, value: (s: PlayerStats) => string) => { if (s) awards.push({ title, playerId: s.playerId, value: value(s) }); };
+  add('Best average', best(all, (s) => s.avg, (s) => s.darts >= 9), (s) => fmt(s.avg));
+  add('Highest checkout', best(all, (s) => s.highestCheckout, (s) => s.highestCheckout > 0), (s) => String(s.highestCheckout));
+  add('Most 180s', best(all, (s) => s.n180, (s) => s.n180 > 0), (s) => String(s.n180));
+  add('Best leg', best(all, (s) => s.bestLeg ?? 999, (s) => s.bestLeg !== null, true), (s) => `${s.bestLeg} darts`);
+  add('Ton machine', best(all, (s) => s.n100 + s.n140 + s.n180, (s) => s.n100 + s.n140 + s.n180 > 0), (s) => `${s.n100 + s.n140 + s.n180} tons`);
+  // fun ones, straight from the visits
+  const busts = new Map<string, number>();
+  for (const { match } of inputs) {
+    if (!match.player1_id || !match.player2_id) continue;
+    const st = stateFor(match, d.tournament, d.legs, d.visits.filter((v) => v.match_id === match.id));
+    for (const l of st.legs) for (const v of l.visits) if (v.bust) busts.set(v.visit.player_id, (busts.get(v.visit.player_id) ?? 0) + 1);
+  }
+  const bust = [...busts.entries()].sort((a, b) => b[1] - a[1])[0];
+  if (bust) awards.push({ title: 'Bust master', playerId: bust[0], value: `${bust[1]} busts` });
+  const bulls = new Map<string, number>();
+  for (const m of d.matches) if (m.bull_up_winner_id) bulls.set(m.bull_up_winner_id, (bulls.get(m.bull_up_winner_id) ?? 0) + 1);
+  const bull = [...bulls.entries()].sort((a, b) => b[1] - a[1])[0];
+  if (bull && bull[1] > 1) awards.push({ title: 'Bull-up king', playerId: bull[0], value: `${bull[1]} won` });
+  return {
+    name: d.tournament.name,
+    date: new Date(f?.completed_at ?? d.tournament.created_at).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }),
+    champion: done ? f!.winner_id : null,
+    runnerUp: done ? (f!.winner_id === f!.player1_id ? f!.player2_id : f!.player1_id) : null,
+    finalScore: done ? `${Math.max(f!.p1_legs, f!.p2_legs)}–${Math.min(f!.p1_legs, f!.p2_legs)}` : null,
+    matches: d.matches.filter((m) => m.status === 'complete' && m.player1_id && m.player2_id).length,
+    legs: all.reduce((a, s) => a + s.legsWon, 0),
+    darts: all.reduce((a, s) => a + s.darts, 0),
+    n180: all.reduce((a, s) => a + s.n180, 0),
+    awards,
+  };
+}

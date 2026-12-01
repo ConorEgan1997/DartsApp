@@ -4,6 +4,7 @@ import type { TournamentStore } from '../lib/store';
 import { fmt, statsToCsv, type PlayerStats } from '../lib/stats';
 import { BOARDS, LeaderCard, useTournamentStats } from '../components/Leaderboard';
 import { Button, Card, SectionTitle, cx } from '../components/ui';
+import { SummaryCardButton } from '../components/SummaryCard';
 
 export function downloadFile(name: string, text: string, type = 'text/csv') {
   const url = URL.createObjectURL(new Blob([text], { type }));
@@ -38,6 +39,7 @@ export default function StatsPage({ s }: { s: TournamentStore }) {
       <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
         {BOARDS.map((b) => <LeaderCard key={b.title} board={b} stats={stats} name={s.name} />)}
       </div>
+      <SummaryCardButton s={s} className="mt-3 w-full" />
       <SectionTitle right={<Button className="px-3 py-1.5 text-xs" onClick={() => downloadFile(`${s.t.name}-stats.csv`, statsToCsv(rows, s.name))}>Export CSV</Button>}>All players</SectionTitle>
       <Card className="overflow-x-auto">
         <table className="w-full text-sm tabular">
