@@ -330,3 +330,37 @@ export function shuffleGroupFixtures(matches: Match[], groups: Group[], random: 
     return { id: m.id, patch: { order_no: slots[i], player1_id: swap ? m.player2_id : m.player1_id, player2_id: swap ? m.player1_id : m.player2_id } };
   });
 }
+
+// ---------------------------------------------------------------- board caller
+/** A match is "on" a board when it's live there, or called there and waiting to start. */
+export const boardBusy = (matches: Match[], board: string) =>
+  matches.some((m) => m.board === board && (m.status === 'live' || (m.status === 'pending' && !!m.player1_id && !!m.player2_id)));
+
+/**
+ * Choose fixtures for free boards. Rules, in order:
+ *  - only matches with both players known and not yet called/started
+ *  - nobody plays on two boards at once (a player already live or called is skipped)
+ *  - group stage before knockout, plate after main knockout rounds of the same depth
+ *  - give a rest: avoid players who finished one of the last few matches, when another match is available
+ *  - otherwise follow the fixture order
+ */
+export function callMatches(matches: Match[], boards: string[], onlyBoards?: string[]): { id: string; patch: Partial<Match> }[] {
+  const work = matches.map((m) => ({ ...m }));
+  const patches: { id: string; patch: Partial<Match> }[] = [];
+  const completed = work.filter((m) => m.status === 'complete' && m.completed_at && m.player1_id && m.player2_id)
+    .sort((a, b) => (b.completed_at ?? '').localeCompare(a.completed_at ?? ''));
+  const recent = new Set(completed.slice(0, Math.max(1, boards.length)).flatMap((m) => [m.player1_id!, m.player2_id!]));
+  const stageRank = (m: Match) => (m.stage === 'group' ? 0 : 1);
+  for (const board of onlyBoards ?? boards) {
+    if (!boards.includes(board) || boardBusy(work, board)) continue;
+    const busy = new Set(work.filter((m) => (m.status === 'live' || (m.status === 'pending' && m.board)) && m.player1_id && m.player2_id).flatMap((m) => [m.player1_id!, m.player2_id!]));
+    const eligible = work.filter((m) => m.status === 'pending' && !m.board && m.player1_id && m.player2_id && !busy.has(m.player1_id) && !busy.has(m.player2_id));
+    if (!eligible.length) continue;
+    const tired = (m: Match) => (recent.has(m.player1_id!) || recent.has(m.player2_id!) ? 1 : 0);
+    eligible.sort((a, b) => stageRank(a) - stageRank(b) || tired(a) - tired(b) || a.round_index - b.round_index || a.order_no - b.order_no);
+    const pick = eligible[0];
+    pick.board = board;
+    patches.push({ id: pick.id, patch: { board } });
+  }
+  return patches;
+}

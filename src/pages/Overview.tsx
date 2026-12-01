@@ -4,6 +4,7 @@ import { finalMatch, isBye } from '../lib/tournament';
 import { MatchCard } from '../components/MatchCard';
 import { BOARDS, LeaderCard, useTournamentStats } from '../components/Leaderboard';
 import { Card, Empty, SectionTitle } from '../components/ui';
+import { BoardsPanel, WhoAmI } from '../components/Boards';
 
 export default function Overview({ s }: { s: TournamentStore }) {
   const d = s.data!;
@@ -44,6 +45,9 @@ export default function Overview({ s }: { s: TournamentStore }) {
       {d.tournament.status === 'setup' && (
         <div className="mt-4"><Empty>The organiser is setting up groups. {d.entrants.length} players added so far.</Empty></div>
       )}
+
+      {d.tournament.status !== 'complete' && <WhoAmI s={s} />}
+      {d.tournament.status !== 'setup' && d.tournament.status !== 'complete' && <BoardsPanel s={s} />}
 
       {live.length > 0 && <><SectionTitle>Live now</SectionTitle><div className="grid gap-2 sm:grid-cols-2">{live.map((m) => <MatchCard key={m.id} s={s} m={m} showRound />)}</div></>}
       {next.length > 0 && <><SectionTitle right={<Link to="matches" className="text-sm text-oche-400">All matches →</Link>}>Up next</SectionTitle><div className="grid gap-2 sm:grid-cols-2">{next.map((m) => <MatchCard key={m.id} s={s} m={m} showRound />)}</div></>}

@@ -5,7 +5,7 @@ import { backend, keyOf, memberships, type Row, type Table } from './backend';
 import { Outbox, type Op } from './outbox';
 import { evalVisit, type MatchState } from './scoring';
 import { stateFor } from './stats';
-import { blankMatch, buildGroupFixtures, buildKnockout, finalMatch, groupName, progressBracket, shuffleGroupFixtures, uid } from './tournament';
+import { blankMatch, buildGroupFixtures, buildKnockout, callMatches, finalMatch, groupName, progressBracket, shuffleGroupFixtures, uid } from './tournament';
 import type { Dart, Match, Player, TournamentConfig, TournamentData, Visit } from './types';
 
 type Listener = () => void;
@@ -238,6 +238,7 @@ export class TournamentStore {
     const fixtures = buildGroupFixtures(this.id, [...d.groups], d.entrants, this.cfg.lengths.group);
     await this.insert('matches', fixtures);
     await this.update('tournaments', { id: this.id }, { status: 'groups' });
+    if (this.cfg.autoCall) this.callBoards();
   }
 
   /** Back to setup: deletes all fixtures and scores. */
@@ -252,7 +253,17 @@ export class TournamentStore {
     for (const m of this.data!.matches.filter((m) => m.stage !== 'group')) await this.remove('matches', { id: m.id });
     await this.insert('matches', ko);
     this.progress();
+    if (this.cfg.autoCall) this.callBoards();
     await this.update('tournaments', { id: this.id }, { status: 'knockout' });
+  }
+
+  /** Board caller: put the next suitable fixture on each free board (or just the given ones). */
+  callBoards(only?: string[]) {
+    const boards = this.cfg.boards ?? [];
+    if (!boards.length) return 0;
+    const patches = callMatches(this.data!.matches, boards, only);
+    for (const { id, patch } of patches) this.updateMatch(id, patch);
+    return patches.length;
   }
 
   /** Randomise unplayed group fixtures (order, round, who's listed first). Groups are untouched. */
@@ -386,8 +397,11 @@ export class TournamentStore {
       winner_id: st.winner, completed_at: st.complete ? m.completed_at ?? new Date().toISOString() : null,
     };
     const changed = (Object.keys(patch) as (keyof Match)[]).some((k) => (patch as any)[k] !== (m as any)[k]);
+    const justFinished = patch.status === 'complete' && m.status !== 'complete';
     if (changed) this.updateMatch(matchId, patch);
     if (m.stage !== 'group') { this.progress(); this.syncTournamentWinner(); }
+    // board caller: this device just freed a board, so it calls the next match there
+    if (justFinished && this.cfg.autoCall && m.board) this.callBoards([m.board]);
   }
 
   progress() {

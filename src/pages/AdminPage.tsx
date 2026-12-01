@@ -6,6 +6,7 @@ import { computeStats, statsToCsv } from '../lib/stats';
 import { roundLabel } from '../lib/tournament';
 import type { Player, TournamentConfig } from '../lib/types';
 import ConfigEditor, { LengthsEditor } from '../components/ConfigEditor';
+import { BoardsEditor } from '../components/Boards';
 import { Button, Card, Field, Input, SectionTitle, toastOk, useConfirm } from '../components/ui';
 import { downloadFile } from './StatsPage';
 import { RenameModal } from './SetupPage';
@@ -52,9 +53,12 @@ export default function AdminPage({ s }: { s: TournamentStore }) {
         </Field>
       </Card>
 
+      <SectionTitle>Board caller</SectionTitle>
+      <Card className="p-4"><BoardsEditor s={s} /></Card>
+
       {started && upcoming.length > 0 && (
         <>
-          <SectionTitle>Boards</SectionTitle>
+          <SectionTitle>Board per match</SectionTitle>
           <Card className="divide-y divide-white/5">
             {upcoming.slice(0, 30).map((m) => (
               <div key={m.id} className="flex items-center gap-2 px-4 py-2 text-sm">

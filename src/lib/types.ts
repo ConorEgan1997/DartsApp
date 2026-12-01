@@ -31,6 +31,10 @@ export interface TournamentConfig {
   thirdPlace: boolean;
   plate: boolean;                // plate knockout for non-qualifiers
   seedingMethod: 'serpentine' | 'straight';
+  /** Board names, e.g. ['1','2','3'] (board caller) */
+  boards?: string[];
+  /** Automatically call the next match to a board when it frees up */
+  autoCall?: boolean;
   /** Admin overrides of final group order: groupId -> ordered player ids */
   groupOrderOverride?: Record<string, string[]>;
 }

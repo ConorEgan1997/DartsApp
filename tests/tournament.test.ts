@@ -181,3 +181,53 @@ describe('shuffle fixtures (groups unchanged)', () => {
     expect(shuffleGroupFixtures(fx, groups, rnd)).toEqual([]);
   });
 });
+
+import { callMatches } from '../src/lib/tournament';
+describe('board caller', () => {
+  const groups: Group[] = [0, 1].map((i) => ({ id: 'g' + i, tournament_id: 't', name: 'Group ' + 'AB'[i], position: i }));
+  const es: TournamentPlayer[] = Array.from({ length: 8 }, (_, i) => ({ tournament_id: 't', player_id: 'p' + i, seed: i, group_id: 'g' + Math.floor(i / 4), group_pos: i % 4 }));
+  const apply = (ms: Match[], ps: { id: string; patch: Partial<Match> }[]) => ps.forEach(({ id, patch }) => Object.assign(ms.find((m) => m.id === id)!, patch));
+
+  it('fills every free board, never puts a player on two boards, and follows fixture order', () => {
+    const ms = buildGroupFixtures('t', groups, es, 3);
+    apply(ms, callMatches(ms, ['1', '2', '3']));
+    const called = ms.filter((m) => m.board);
+    expect(called.map((m) => m.board).sort()).toEqual(['1', '2', '3']);
+    const players = called.flatMap((m) => [m.player1_id, m.player2_id]);
+    expect(new Set(players).size).toBe(players.length);
+    expect(called[0].order_no).toBe(1);
+  });
+
+  it('a busy board is left alone; finishing a match frees its board for the next one', () => {
+    const ms = buildGroupFixtures('t', groups, es, 3);
+    apply(ms, callMatches(ms, ['1', '2']));
+    expect(callMatches(ms, ['1', '2'])).toEqual([]); // both busy
+    const on1 = ms.find((m) => m.board === '1')!;
+    Object.assign(on1, { status: 'complete', winner_id: on1.player1_id, completed_at: '2026-01-01T20:00:00Z' });
+    const next = callMatches(ms, ['1', '2'], ['1']);
+    expect(next.length).toBe(1);
+    expect(next[0].patch.board).toBe('1');
+    // the players who just finished are rested if anyone else can play
+    const picked = ms.find((m) => m.id === next[0].id)!;
+    expect([picked.player1_id, picked.player2_id]).not.toContain(on1.player1_id);
+    expect([picked.player1_id, picked.player2_id]).not.toContain(on1.player2_id);
+  });
+
+  it('runs a whole group stage on 2 boards with no clashes and every match played once', () => {
+    const ms = buildGroupFixtures('t', groups, es, 3);
+    let t = 0, guard = 0;
+    apply(ms, callMatches(ms, ['1', '2']));
+    while (ms.some((m) => m.status !== 'complete') && guard++ < 100) {
+      const live = ms.filter((m) => m.board && m.status === 'pending');
+      // at any moment, players on boards are all different
+      const ps = live.flatMap((m) => [m.player1_id, m.player2_id]);
+      expect(new Set(ps).size).toBe(ps.length);
+      const m = live[0];
+      expect(m, 'a match should always be on a board while any are left').toBeTruthy();
+      Object.assign(m, { status: 'complete', winner_id: m.player1_id, completed_at: new Date(Date.UTC(2026, 0, 1, 20, t++)).toISOString() });
+      apply(ms, callMatches(ms, ['1', '2'], [m.board!]));
+      if (!ms.some((x) => x.board && x.status === 'pending')) apply(ms, callMatches(ms, ['1', '2']));
+    }
+    expect(ms.every((m) => m.status === 'complete')).toBe(true);
+  });
+});

@@ -28,7 +28,8 @@ export default function TvMode() {
 function Tv({ s }: { s: TournamentStore }) {
   const d = s.data!;
   const live = d.matches.filter((m) => m.status === 'live' && m.player1_id && m.player2_id);
-  const upcoming = d.matches.filter((m) => m.status === 'pending' && m.player1_id && m.player2_id).sort((a, b) => a.order_no - b.order_no);
+  const upcoming = d.matches.filter((m) => m.status === 'pending' && m.player1_id && m.player2_id)
+    .sort((a, b) => (a.board ? 0 : 1) - (b.board ? 0 : 1) || a.order_no - b.order_no); // called matches first
   const hasKo = d.matches.some((m) => m.stage === 'ko');
 
   // live scores get every other slot while matches are being played
@@ -250,6 +251,7 @@ function NextSlide({ s, upcoming }: { s: TournamentStore; upcoming: Match[] }) {
             <div className="font-display text-[calc(var(--u)*5)] font-bold leading-none text-oche-400">{m.board ?? m.order_no}</div>
           </div>
           <div className="min-w-0 flex-1">
+            {m.board && <div className="mb-[calc(var(--u)*0.4)] inline-block rounded-full bg-amber-400/20 px-[calc(var(--u)*1)] text-[max(11px,calc(var(--u)*1.5))] font-bold uppercase tracking-widest text-amber-300">Now calling</div>}
             <div className="text-[max(12px,calc(var(--u)*1.6))] uppercase tracking-widest text-white/45">{m.stage === 'group' ? s.data!.groups.find((g) => g.id === m.group_id)?.name : roundLabel(m.round)} · best of {m.best_of}</div>
             <div className="truncate font-display text-[calc(var(--u)*4)] font-bold">{s.name(m.player1_id)} <span className="text-white/30">v</span> {s.name(m.player2_id)}</div>
           </div>

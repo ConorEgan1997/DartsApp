@@ -6,6 +6,7 @@ import { Button, Modal, Spinner, cx, toastOk } from '../components/ui';
 import { QR, joinLink, tvLink } from '../components/QR';
 import { TopBar } from '../components/TopBar';
 import { SyncBadge } from '../components/SyncBadge';
+import { YouAreUp } from '../components/Boards';
 import Overview from './Overview';
 import GroupsPage from './GroupsPage';
 import KnockoutPage from './KnockoutPage';
@@ -63,6 +64,7 @@ export default function TournamentLayout() {
       <Modal open={inviteOpen} onClose={() => setInviteOpen(false)} title="Invite & TV">
         <InviteSheet code={d.tournament.code} name={d.tournament.name} />
       </Modal>
+      <YouAreUp s={s} />
       <main className="mx-auto max-w-5xl px-4 pb-24 pt-4">
         <Routes>
           <Route index element={<Overview s={s} />} />
