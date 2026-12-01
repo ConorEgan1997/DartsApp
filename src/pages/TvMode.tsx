@@ -173,7 +173,7 @@ function LiveCard({ s, m, big }: { s: TournamentStore; m: Match; big: boolean })
   return (
     <div className="flex min-h-0 flex-col rounded-[calc(var(--u)*2)] border border-white/10 bg-board-900 p-[calc(var(--u)*2)]">
       <div className="mb-[calc(var(--u)*1)] flex justify-between text-[max(12px,calc(var(--u)*1.8))] uppercase tracking-widest text-white/45">
-        <span>{stage}{m.board ? ` · Board ${m.board}` : ''}</span>
+        <span>{stage}{m.board ? ` · Board ${m.board}` : ''}{m.marker_name || m.marker_player_id ? <span className="normal-case tracking-normal text-white/50"> · ✎ {m.marker_name ?? s.name(m.marker_player_id)}</span> : null}</span>
         <span>{chance !== null && <span className="mr-[calc(var(--u)*1.5)] normal-case tracking-normal text-white/60">pre-match {chance}–{100 - chance}</span>}{leg ? `Leg ${leg.legNo}` : ''} · first to {st.legsToWin}</span>
       </div>
       <div className="grid flex-1 grid-cols-2 gap-[calc(var(--u)*1.5)]">
@@ -259,6 +259,7 @@ function NextSlide({ s, upcoming }: { s: TournamentStore; upcoming: Match[] }) {
             {m.board && <div className="mb-[calc(var(--u)*0.4)] inline-block rounded-full bg-amber-400/20 px-[calc(var(--u)*1)] text-[max(11px,calc(var(--u)*1.5))] font-bold uppercase tracking-widest text-amber-300">Now calling</div>}
             <div className="text-[max(12px,calc(var(--u)*1.6))] uppercase tracking-widest text-white/45">{m.stage === 'group' ? s.data!.groups.find((g) => g.id === m.group_id)?.name : roundLabel(m.round)} · best of {m.best_of}</div>
             <div className="truncate font-display text-[calc(var(--u)*4)] font-bold">{s.name(m.player1_id)} <span className="text-white/30">v</span> {s.name(m.player2_id)}</div>
+            {m.marker_player_id && <div className="text-[max(12px,calc(var(--u)*1.8))] text-white/55">✎ Marker: <b className="text-white/80">{s.name(m.marker_player_id)}</b></div>}
           </div>
         </div>
       ))}

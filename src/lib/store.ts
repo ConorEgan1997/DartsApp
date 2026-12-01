@@ -263,7 +263,7 @@ export class TournamentStore {
   callBoards(only?: string[]) {
     const boards = this.cfg.boards ?? [];
     if (!boards.length) return 0;
-    const patches = callMatches(this.data!.matches, boards, only);
+    const patches = callMatches(this.data!.matches, boards, only, { markerRule: this.cfg.markerRule ?? 'loser', players: this.data!.entrants.map((e) => e.player_id) });
     for (const { id, patch } of patches) this.updateMatch(id, patch);
     return patches.length;
   }

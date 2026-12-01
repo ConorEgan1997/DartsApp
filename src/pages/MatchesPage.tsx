@@ -10,11 +10,12 @@ export function MatchEditor({ s, m, onClose }: { s: TournamentStore; m: Match; o
   const [bestOf, setBestOf] = useState(m.best_of);
   const [p1, setP1] = useState(m.player1_id ?? '');
   const [p2, setP2] = useState(m.player2_id ?? '');
+  const [markerP, setMarkerP] = useState(m.marker_player_id ?? '');
   const confirm = useConfirm();
   const pending = m.status === 'pending';
   const pool = m.stage === 'group' ? s.data!.entrants.filter((e) => e.group_id === m.group_id) : s.data!.entrants;
   const save = async () => {
-    const patch: Partial<Match> = { board: board.trim() || null, best_of: bestOf };
+    const patch: Partial<Match> = { board: board.trim() || null, best_of: bestOf, marker_player_id: markerP || null };
     if (pending) { patch.player1_id = p1 || null; patch.player2_id = p2 || null; }
     if (pending && p1 && p1 === p2) return;
     await s.updateMatch(m.id, patch);
@@ -37,6 +38,12 @@ export function MatchEditor({ s, m, onClose }: { s: TournamentStore; m: Match; o
           ))}
         </div>
       )}
+      <Field label="Marker (who's asked to mark)">
+        <Select className="w-full" value={markerP} onChange={(e) => setMarkerP(e.target.value)}>
+          <option value="">— No one asked —</option>
+          {s.data!.entrants.map((e) => e.player_id).filter((p) => p !== (p1 || m.player1_id) && p !== (p2 || m.player2_id)).map((p) => <option key={p} value={p}>{s.name(p)}</option>)}
+        </Select>
+      </Field>
       <Button variant="primary" className="w-full" onClick={save}>Save</Button>
       <div className="flex gap-2">
         {m.status !== 'pending' && (

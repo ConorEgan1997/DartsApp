@@ -37,6 +37,8 @@ export interface TournamentConfig {
   boards?: string[];
   /** Automatically call the next match to a board when it frees up */
   autoCall?: boolean;
+  /** Who the board caller asks to mark: loser / winner of the last match on that board, anyone free, or nobody */
+  markerRule?: 'loser' | 'winner' | 'free' | 'none';
   /** Admin overrides of final group order: groupId -> ordered player ids */
   groupOrderOverride?: Record<string, string[]>;
 }
@@ -93,6 +95,8 @@ export interface Match {
   marker_id?: string | null;
   marker_name?: string | null;
   marker_seen_at?: string | null;
+  /** The player the board caller has asked to mark this match */
+  marker_player_id?: string | null;
 }
 
 /** Records who started a leg when it was decided by a fresh bull-up (deciding leg). */

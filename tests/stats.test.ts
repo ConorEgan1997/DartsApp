@@ -259,3 +259,38 @@ describe('head-to-head records', () => {
     expect(h[1]).toMatchObject({ played: 1, won: 0, lost: 1, legsFor: 0, legsAgainst: 2, lastWon: false });
   });
 });
+
+// ---------------------------------------------------------------- 4. handicaps stay out of stats
+import { isHandicapMatch } from '../src/lib/stats';
+import { computeRatings } from '../src/lib/ratings';
+describe('handicap matches', () => {
+  const cfg = { ...defaultConfig(), handicaps: { H: 401 } };
+  const mk = (id: string, p1: string, p2: string): Match => ({ ...blankMatch({ tournament_id: 't', stage: 'group', round: 'G', best_of: 1, player1_id: p1, player2_id: p2 }), id, bull_up_winner_id: p1, status: 'complete', winner_id: p1, p1_legs: 1, p2_legs: 0, completed_at: '2026-01-01T20:0' + id.length + ':00Z' });
+  const v = (m: string, p: string, total: number, seq: number, extra = {}): Visit => ({ id: m + seq, match_id: m, tournament_id: 't', leg_no: 1, seq, player_id: p, darts: null, total, darts_used: 3, dbl_attempts: 0, ...extra });
+  const normal = mk('n', 'A', 'B'), hcap = mk('hh', 'A', 'H');
+  const visits = [v('n', 'A', 180, 0), v('n', 'B', 60, 1), v('n', 'A', 180, 2), v('n', 'B', 60, 3), v('n', 'A', 141, 4, { dbl_attempts: 1 }),
+                  v('hh', 'H', 180, 0), v('hh', 'A', 26, 1), v('hh', 'H', 180, 2), v('hh', 'A', 26, 3), v('hh', 'H', 41, 4, { darts_used: 2, dbl_attempts: 1 })];
+  // make H win the handicap match
+  hcap.winner_id = 'H'; hcap.p1_legs = 0; hcap.p2_legs = 1; hcap.bull_up_winner_id = 'H';
+  const visitsH = visits.map((x) => x.match_id === 'hh' ? { ...x, player_id: x.player_id } : x);
+  const inputs = [normal, hcap].map((match) => ({ match, tournament: { config: cfg } }));
+
+  it('detects them', () => {
+    expect(isHandicapMatch(normal, cfg)).toBe(false);
+    expect(isHandicapMatch(hcap, cfg)).toBe(true);
+    expect(isHandicapMatch(hcap, defaultConfig())).toBe(false);
+  });
+  it('leaves them out of player stats, but a match summary can include them', () => {
+    const s = computeStats(inputs, [], visitsH);
+    const A = s.get('A')!;
+    expect([A.matchesPlayed, A.points, A.darts, A.n180]).toEqual([1, 501, 9, 2]); // only the normal match
+    expect(s.get('H')).toBeUndefined();
+    const own = computeStats([inputs[1]], [], visitsH, undefined, { includeHandicap: true });
+    expect(own.get('H')!.points).toBe(401);
+  });
+  it('leaves them out of ratings', () => {
+    const r = computeRatings([{ ...normal }, { ...hcap, handicap: true }]);
+    expect(r.get('H')).toBeUndefined();
+    expect(r.get('A')!.played).toBe(1);
+  });
+});

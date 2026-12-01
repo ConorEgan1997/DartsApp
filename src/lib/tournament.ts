@@ -73,7 +73,7 @@ export function blankMatch(p: Partial<Match> & Pick<Match, 'tournament_id' | 'st
     id: uid(), round_index: 0, slot: 0, group_id: null, player1_id: null, player2_id: null,
     status: 'pending', bull_up_winner_id: null, bull_up_skipped: false, winner_id: null,
     p1_legs: 0, p2_legs: 0, board: null, order_no: 0, started_at: null, completed_at: null,
-    marker_id: null, marker_name: null, marker_seen_at: null, ...p,
+    marker_id: null, marker_name: null, marker_seen_at: null, marker_player_id: null, ...p,
   };
 }
 
@@ -336,6 +336,50 @@ export function shuffleGroupFixtures(matches: Match[], groups: Group[], random: 
 export const boardBusy = (matches: Match[], board: string) =>
   matches.some((m) => m.board === board && (m.status === 'live' || (m.status === 'pending' && !!m.player1_id && !!m.player2_id)));
 
+/** Players who are playing, called to play, or down to mark a live/called match right now. */
+export function busyPlayers(matches: Match[]) {
+  const active = matches.filter((m) => m.player1_id && m.player2_id && (m.status === 'live' || (m.status === 'pending' && m.board)));
+  return {
+    playing: new Set(active.flatMap((m) => [m.player1_id!, m.player2_id!])),
+    marking: new Set(active.map((m) => m.marker_player_id).filter(Boolean) as string[]),
+  };
+}
+
+/**
+ * Who should mark `match` on `board`:
+ *  - 'loser' / 'winner': that player from the last finished match on this board, if they're free
+ *  - otherwise (or 'free'): a free player who has marked least so far, preferring one whose own next
+ *    match is furthest away (so marking doesn't hold up the next fixtures)
+ *  - 'none': nobody is asked
+ */
+export function chooseMarker(matches: Match[], match: Match, board: string, rule: 'loser' | 'winner' | 'free' | 'none' = 'loser', players: string[] = []): string | null {
+  if (rule === 'none') return null;
+  const { playing, marking } = busyPlayers(matches.filter((m) => m.id !== match.id));
+  const free = (p: string | null | undefined) => !!p && p !== match.player1_id && p !== match.player2_id && !playing.has(p) && !marking.has(p);
+  if (rule === 'loser' || rule === 'winner') {
+    const last = matches.filter((m) => m.board === board && m.status === 'complete' && m.winner_id && m.player1_id && m.player2_id)
+      .sort((a, b) => (b.completed_at ?? '').localeCompare(a.completed_at ?? ''))[0];
+    if (last) {
+      const loser = last.winner_id === last.player1_id ? last.player2_id : last.player1_id;
+      const want = rule === 'loser' ? loser : last.winner_id;
+      if (free(want)) return want!;
+    }
+  }
+  const marks = new Map<string, number>();
+  for (const m of matches) if (m.marker_player_id) marks.set(m.marker_player_id, (marks.get(m.marker_player_id) ?? 0) + 1);
+  const lastPlayed = new Map<string, string>();
+  for (const m of matches) if (m.status === 'complete' && m.completed_at) for (const p of [m.player1_id, m.player2_id]) if (p && (lastPlayed.get(p) ?? '') < m.completed_at) lastPlayed.set(p, m.completed_at);
+  // prefer someone whose own next match is furthest away, so marking doesn't hold up the next fixtures
+  const nextMatch = new Map<string, number>();
+  for (const m of matches) if (m.id !== match.id && m.status === 'pending' && m.player1_id && m.player2_id)
+    for (const p of [m.player1_id, m.player2_id]) nextMatch.set(p, Math.min(nextMatch.get(p) ?? Infinity, m.order_no));
+  const pool = (players.length ? players : [...new Set(matches.flatMap((m) => [m.player1_id, m.player2_id]).filter(Boolean) as string[])]).filter(free);
+  pool.sort((a, b) => (marks.get(a) ?? 0) - (marks.get(b) ?? 0)
+    || (nextMatch.get(b) ?? Infinity) - (nextMatch.get(a) ?? Infinity)
+    || (lastPlayed.get(a) ?? '').localeCompare(lastPlayed.get(b) ?? '') || a.localeCompare(b));
+  return pool[0] ?? null;
+}
+
 /**
  * Choose fixtures for free boards. Rules, in order:
  *  - only matches with both players known and not yet called/started
@@ -344,7 +388,7 @@ export const boardBusy = (matches: Match[], board: string) =>
  *  - give a rest: avoid players who finished one of the last few matches, when another match is available
  *  - otherwise follow the fixture order
  */
-export function callMatches(matches: Match[], boards: string[], onlyBoards?: string[]): { id: string; patch: Partial<Match> }[] {
+export function callMatches(matches: Match[], boards: string[], onlyBoards?: string[], opts: { markerRule?: 'loser' | 'winner' | 'free' | 'none'; players?: string[] } = {}): { id: string; patch: Partial<Match> }[] {
   const work = matches.map((m) => ({ ...m }));
   const patches: { id: string; patch: Partial<Match> }[] = [];
   const completed = work.filter((m) => m.status === 'complete' && m.completed_at && m.player1_id && m.player2_id)
@@ -353,14 +397,16 @@ export function callMatches(matches: Match[], boards: string[], onlyBoards?: str
   const stageRank = (m: Match) => (m.stage === 'group' ? 0 : 1);
   for (const board of onlyBoards ?? boards) {
     if (!boards.includes(board) || boardBusy(work, board)) continue;
-    const busy = new Set(work.filter((m) => (m.status === 'live' || (m.status === 'pending' && m.board)) && m.player1_id && m.player2_id).flatMap((m) => [m.player1_id!, m.player2_id!]));
+    const { playing, marking } = busyPlayers(work);
+    const busy = new Set([...playing, ...marking]); // a player marking elsewhere can't be called to play
     const eligible = work.filter((m) => m.status === 'pending' && !m.board && m.player1_id && m.player2_id && !busy.has(m.player1_id) && !busy.has(m.player2_id));
     if (!eligible.length) continue;
     const tired = (m: Match) => (recent.has(m.player1_id!) || recent.has(m.player2_id!) ? 1 : 0);
     eligible.sort((a, b) => stageRank(a) - stageRank(b) || tired(a) - tired(b) || a.round_index - b.round_index || a.order_no - b.order_no);
     const pick = eligible[0];
     pick.board = board;
-    patches.push({ id: pick.id, patch: { board } });
+    pick.marker_player_id = chooseMarker(work, pick, board, opts.markerRule ?? 'loser', opts.players);
+    patches.push({ id: pick.id, patch: { board, marker_player_id: pick.marker_player_id } });
   }
   return patches;
 }

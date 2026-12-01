@@ -2,13 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useRole, useTournament, type TournamentStore } from '../lib/store';
 import { canFinishOneDart, checkoutRoute, dartLabel, dartValue, evalVisit, IMPOSSIBLE_VISITS, maxDoubleAttempts, minDartsToFinish, type MatchState } from '../lib/scoring';
-import { computeStats, fmt, matchPlayerStats } from '../lib/stats';
+import { computeStats, fmt, isHandicapMatch, matchPlayerStats } from '../lib/stats';
 import { roundLabel } from '../lib/tournament';
 import type { Dart, Match, Visit } from '../lib/types';
 import { SyncBadge } from '../components/SyncBadge';
 import { WinChance } from '../components/WinChance';
 import { LegChart } from '../components/LegChart';
 import { useRatings } from '../lib/useRatings';
+import { getMe } from '../lib/me';
 import { Button, Input, Modal, Segmented, Spinner, cx, tapGuard, toastErr, useConfirm } from '../components/ui';
 
 type Mode = 'total' | 'darts';
@@ -104,12 +105,20 @@ function Spectate({ s, m, st, back, defaultName }: { s: TournamentStore; m: Matc
   const [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 10_000); return () => clearInterval(t); }, []);
   const taken = s.markerFresh(m);
+  const me = getMe(s.id);
+  const assigned = m.marker_player_id && !m.marker_id ? m.marker_player_id : null;
+  useEffect(() => { if (!name && me) setName(s.name(me)); }, [me]);
   const claim = async (force: boolean) => {
     if (!name.trim()) return toastErr('Enter your name first');
+    if (!force && assigned && assigned !== me && !(await confirm({ title: `${s.name(assigned)} is down to mark this`, body: 'Mark it on this phone anyway? You can change the marker from the Boards panel.', confirm: 'Mark it here' }))) return;
     if (force && !(await confirm({ title: 'Take over marking?', body: `${m.marker_name ?? 'Another device'} will be locked out of this match. Only do this if their phone has died or they've handed over.`, confirm: 'Take over', danger: true }))) return;
     try { localStorage.setItem(NAME_KEY, name.trim()); } catch { /* ignore */ }
     setBusy(true);
-    try { await s.claimMatch(m.id, name.trim(), force); } catch (e: any) { toastErr(e.message); }
+    try {
+      await s.claimMatch(m.id, name.trim(), force);
+      // whoever actually marks counts as the marker (not if they're one of the two players)
+      if (me && m.marker_player_id !== me && me !== m.player1_id && me !== m.player2_id) s.updateMatch(m.id, { marker_player_id: me });
+    } catch (e: any) { toastErr(e.message); }
     setBusy(false);
   };
   return (
@@ -138,7 +147,8 @@ function Spectate({ s, m, st, back, defaultName }: { s: TournamentStore; m: Matc
           </div>
         ) : (
           <div className="rounded-2xl border border-white/10 bg-board-900 p-4">
-            <div className="font-display text-2xl font-bold">{m.marker_id ? 'Marker has gone quiet' : 'Mark this match'}</div>
+            <div className="font-display text-2xl font-bold">{m.marker_id ? 'Marker has gone quiet' : assigned && assigned === me ? "You're marking this match" : 'Mark this match'}</div>
+            {assigned && !m.marker_id && <div className="mb-1 text-sm text-sky-300">✎ Board caller asked {assigned === me ? 'you' : <b>{s.name(assigned)}</b>} to mark{m.board ? ` (Board ${m.board})` : ''}.</div>}
             <p className="mb-3 text-sm text-white/50">{m.marker_id ? `${m.marker_name ?? 'The previous marker'} hasn't been active for 2 minutes. You can take over.` : 'One phone marks each match. Everyone else can watch live.'}</p>
             <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Your name" />
             <Button variant="primary" className="mt-3 w-full py-3 text-base" disabled={busy || !name.trim()} onClick={() => claim(false)}>Start marking</Button>
@@ -562,7 +572,8 @@ function Summary({ s, m, st, back, canEdit }: { s: TournamentStore; m: Match; st
   const nav = useNavigate();
   const { isAdmin } = useRole(s.id);
   const [history, setHistory] = useState(false);
-  const stats = useMemo(() => computeStats([{ match: m, tournament: s.t }], s.data!.legs, s.data!.visits.filter((v) => v.match_id === m.id)), [s.version]);
+  const stats = useMemo(() => computeStats([{ match: m, tournament: s.t }], s.data!.legs, s.data!.visits.filter((v) => v.match_id === m.id), undefined, { includeHandicap: true }), [s.version]);
+  const handicapped = isHandicapMatch(m, s.cfg);
   const p1 = stats.get(m.player1_id!)!, p2 = stats.get(m.player2_id!)!;
   const rows: [string, (x: typeof p1) => string][] = [
     ['3-dart average', (x) => fmt(x.avg)], ['First 9 average', (x) => fmt(x.first9)], ['180s', (x) => String(x.n180)], ['140+', (x) => String(x.n140)],
@@ -587,6 +598,7 @@ function Summary({ s, m, st, back, canEdit }: { s: TournamentStore; m: Match; st
           <span className={m.winner_id === m.player1_id ? 'text-oche-400' : 'text-white/50'}>{m.p1_legs}</span><span className="text-white/20">–</span>
           <span className={m.winner_id === m.player2_id ? 'text-oche-400' : 'text-white/50'}>{m.p2_legs}</span>
         </div>
+        {handicapped && <p className="mt-4 rounded-xl bg-amber-400/10 px-3 py-2 text-sm text-amber-200">Handicap match ({s.name(m.player1_id)} {s.startFor(m.player1_id!)} · {s.name(m.player2_id)} {s.startFor(m.player2_id!)}): the result counts, but these stats aren't added to anyone's player stats or rating.</p>}
         <div className="mt-6 overflow-hidden rounded-2xl border border-white/5 bg-board-900">
           <div className="grid grid-cols-[1fr_auto_1fr] bg-board-800 px-3 py-2 font-semibold">
             <span className="truncate text-left">{s.name(m.player1_id)}</span><span /><span className="truncate text-right">{s.name(m.player2_id)}</span>

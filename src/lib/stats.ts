@@ -42,7 +42,15 @@ export function matchPlayerStats(state: MatchState, playerId: string) {
  * Aggregate statistics across matches. Matches without both players (byes) are ignored.
  * Only completed matches count toward match W/L, but every visit thrown counts toward averages.
  */
-export function computeStats(inputs: MatchInput[], legs: LegRow[], visits: Visit[], playerIds?: string[]): Map<string, PlayerStats> {
+/** A match where either player had a handicap (their own starting score). Kept out of player stats. */
+export const isHandicapMatch = (m: Pick<Match, 'player1_id' | 'player2_id'>, config: Pick<Tournament['config'], 'handicaps'>) =>
+  !!config.handicaps && ((!!m.player1_id && config.handicaps[m.player1_id] !== undefined) || (!!m.player2_id && config.handicaps[m.player2_id] !== undefined));
+
+/**
+ * Handicap matches are skipped unless `includeHandicap` (used for a single match's own summary):
+ * a different starting score would distort averages, best legs and checkouts.
+ */
+export function computeStats(inputs: MatchInput[], legs: LegRow[], visits: Visit[], playerIds?: string[], opts: { includeHandicap?: boolean } = {}): Map<string, PlayerStats> {
   const out = new Map<string, PlayerStats>();
   const get = (id: string) => { if (!out.has(id)) out.set(id, emptyStats(id)); return out.get(id)!; };
   playerIds?.forEach(get);
@@ -52,6 +60,7 @@ export function computeStats(inputs: MatchInput[], legs: LegRow[], visits: Visit
 
   for (const { match, tournament } of inputs) {
     if (!match.player1_id || !match.player2_id) continue;
+    if (!opts.includeHandicap && isHandicapMatch(match, tournament.config)) continue;
     const mv = visitsByMatch.get(match.id) ?? [];
     if (!mv.length && match.status !== 'complete') continue;
     const st = stateFor(match, tournament, legs, mv);

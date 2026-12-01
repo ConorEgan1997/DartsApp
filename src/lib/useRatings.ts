@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { backend } from './backend';
 import { computeRatings, type Rating, type Results } from './ratings';
 import type { TournamentStore } from './store';
+import { isHandicapMatch } from './stats';
 
 let cache: { at: number; data: Results } | null = null;
 let inflight: Promise<Results> | null = null;
@@ -27,7 +28,9 @@ export function useResults(s?: TournamentStore, fresh = false) {
     if (!data) return null;
     if (!s?.data) return data;
     const tid = s.id;
-    const local = s.data.matches.filter((m) => m.status === 'complete' && m.player1_id && m.player2_id);
+    const cfg = s.data.tournament.config;
+    const local = s.data.matches.filter((m) => m.status === 'complete' && m.player1_id && m.player2_id)
+      .map((m) => ({ ...m, handicap: isHandicapMatch(m, cfg) }));
     return {
       ...data,
       matches: [...data.matches.filter((m) => m.tournament_id !== tid), ...local],

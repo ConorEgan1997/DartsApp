@@ -61,6 +61,7 @@ export default function StatsPage({ s }: { s: TournamentStore }) {
           </tbody>
         </table>
       </Card>
+      {s.cfg.handicaps && Object.keys(s.cfg.handicaps).length > 0 && <p className="mt-2 text-[11px] text-amber-200/70">Matches involving a handicapped player aren't included in these stats or in ratings (results still count in tables and brackets).</p>}
       <p className="mt-2 text-[11px] text-white/35">All figures are calculated from the darts entered. Avg = points ÷ darts × 3 (busts count as darts thrown). 140+ excludes 180s; 100+ excludes 140+. CO% = checkouts ÷ darts at a finishing double.</p>
     </div>
   );

@@ -3,7 +3,7 @@ import { finalMatch, roundName } from './tournament';
 import type { Match, Tournament } from './types';
 
 export const START_RATING = 1500;
-export type ResultMatch = Pick<Match, 'id' | 'tournament_id' | 'stage' | 'round' | 'round_index' | 'player1_id' | 'player2_id' | 'winner_id' | 'p1_legs' | 'p2_legs' | 'status' | 'completed_at' | 'best_of' | 'order_no'>;
+export type ResultMatch = Pick<Match, 'id' | 'tournament_id' | 'stage' | 'round' | 'round_index' | 'player1_id' | 'player2_id' | 'winner_id' | 'p1_legs' | 'p2_legs' | 'status' | 'completed_at' | 'best_of' | 'order_no'> & { handicap?: boolean };
 export type ResultTournament = Pick<Tournament, 'id' | 'name' | 'status' | 'winner_id' | 'created_at'>;
 export interface Results { tournaments: ResultTournament[]; matches: ResultMatch[]; players: { id: string; name: string }[] }
 
@@ -15,12 +15,13 @@ export interface Rating { playerId: string; rating: number; played: number; hist
 /**
  * Elo over every finished match in time order. New players move faster (K 40 for their first
  * 10 matches, then 24). Each match is one result; the leg score doesn't change the swing.
+ * Handicap matches are left out.
  */
 export function computeRatings(matches: ResultMatch[]): Map<string, Rating> {
   const out = new Map<string, Rating>();
   const get = (id: string) => { if (!out.has(id)) out.set(id, { playerId: id, rating: START_RATING, played: 0, history: [], peak: START_RATING }); return out.get(id)!; };
   const done = matches
-    .filter((m) => m.status === 'complete' && m.player1_id && m.player2_id && m.winner_id)
+    .filter((m) => m.status === 'complete' && m.player1_id && m.player2_id && m.winner_id && !m.handicap) // handicap matches don't move ratings
     .sort((a, b) => (a.completed_at ?? '').localeCompare(b.completed_at ?? '') || a.order_no - b.order_no);
   for (const m of done) {
     const a = get(m.player1_id!), b = get(m.player2_id!);

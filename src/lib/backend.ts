@@ -204,7 +204,10 @@ class LocalBackend implements Backend {
     const db = this.read();
     return {
       tournaments: db.tournaments.map((t) => ({ id: t.id, name: t.name, status: t.status, winner_id: t.winner_id, created_at: t.created_at })),
-      matches: db.matches.filter((m) => m.status === 'complete' && m.player1_id && m.player2_id) as any,
+      matches: db.matches.filter((m) => m.status === 'complete' && m.player1_id && m.player2_id).map((m) => {
+        const h = db.tournaments.find((t) => t.id === m.tournament_id)?.config?.handicaps ?? {};
+        return { ...m, handicap: h[m.player1_id] !== undefined || h[m.player2_id] !== undefined };
+      }) as any,
       players: db.players.map((p) => ({ id: p.id, name: p.name })),
     };
   }

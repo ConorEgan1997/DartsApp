@@ -231,3 +231,68 @@ describe('board caller', () => {
     expect(ms.every((m) => m.status === 'complete')).toBe(true);
   });
 });
+
+import { chooseMarker } from '../src/lib/tournament';
+describe('board caller picks a marker', () => {
+  const groups: Group[] = [0, 1].map((i) => ({ id: 'g' + i, tournament_id: 't', name: 'Group ' + 'AB'[i], position: i }));
+  const es: TournamentPlayer[] = Array.from({ length: 8 }, (_, i) => ({ tournament_id: 't', player_id: 'p' + i, seed: i, group_id: 'g' + Math.floor(i / 4), group_pos: i % 4 }));
+  const players = es.map((e) => e.player_id);
+  const apply = (ms: Match[], ps: { id: string; patch: Partial<Match> }[]) => ps.forEach(({ id, patch }) => Object.assign(ms.find((m) => m.id === id)!, patch));
+
+  it('first calls get a free marker who is not playing anywhere', () => {
+    const ms = buildGroupFixtures('t', groups, es, 3);
+    apply(ms, callMatches(ms, ['1', '2'], undefined, { markerRule: 'loser', players }));
+    const called = ms.filter((m) => m.board);
+    const playing = new Set(called.flatMap((m) => [m.player1_id, m.player2_id]));
+    for (const m of called) { expect(m.marker_player_id).toBeTruthy(); expect(playing.has(m.marker_player_id!)).toBe(false); }
+    expect(called[0].marker_player_id).not.toBe(called[1].marker_player_id);
+  });
+  it('the loser of the last match on that board marks the next one', () => {
+    const ms = buildGroupFixtures('t', groups, es, 3);
+    apply(ms, callMatches(ms, ['1', '2'], undefined, { markerRule: 'loser', players }));
+    const done = ms.find((m) => m.board === '1')!;
+    Object.assign(done, { status: 'complete', winner_id: done.player1_id, completed_at: '2026-01-01T20:00:00Z' });
+    apply(ms, callMatches(ms, ['1', '2'], ['1'], { markerRule: 'loser', players }));
+    const next = ms.find((m) => m.board === '1' && m.status === 'pending')!;
+    expect(next.marker_player_id).toBe(done.player2_id);
+    // winner rule
+    const w = chooseMarker(ms, { ...next, marker_player_id: null }, '1', 'winner', players);
+    expect(w).toBe(done.player1_id);
+  });
+  it("falls back to someone free if the loser is busy, and 'none' asks nobody", () => {
+    const ms = buildGroupFixtures('t', groups, es, 3);
+    apply(ms, callMatches(ms, ['1', '2'], undefined, { markerRule: 'loser', players }));
+    const done = ms.find((m) => m.board === '1')!;
+    Object.assign(done, { status: 'complete', winner_id: done.player1_id, completed_at: '2026-01-01T20:00:00Z' });
+    const loser = done.player2_id!;
+    // the loser is already marking board 2
+    ms.find((m) => m.board === '2')!.marker_player_id = loser;
+    const next = ms.find((m) => m.status === 'pending' && !m.board && m.player1_id !== loser && m.player2_id !== loser)!;
+    const pick = chooseMarker(ms, next, '1', 'loser', players);
+    expect(pick).toBeTruthy();
+    expect(pick).not.toBe(loser);
+    expect([next.player1_id, next.player2_id]).not.toContain(pick);
+    expect(chooseMarker(ms, next, '1', 'none', players)).toBeNull();
+  });
+  it('someone marking is never called to play at the same time', () => {
+    const ms = buildGroupFixtures('t', groups, es, 3);
+    apply(ms, callMatches(ms, ['1'], undefined, { markerRule: 'free', players }));
+    const marker = ms.find((m) => m.board === '1')!.marker_player_id!;
+    apply(ms, callMatches(ms, ['1', '2'], ['2'], { markerRule: 'free', players }));
+    const on2 = ms.find((m) => m.board === '2')!;
+    expect([on2.player1_id, on2.player2_id]).not.toContain(marker);
+  });
+});
+
+describe('marker choice keeps fixtures in order', () => {
+  it('opening calls follow fixture order: markers are not taken from the next fixtures', () => {
+    const groups: Group[] = [0, 1, 2, 3].map((i) => ({ id: 'g' + i, tournament_id: 't', name: 'Group ' + 'ABCD'[i], position: i }));
+    const es: TournamentPlayer[] = Array.from({ length: 12 }, (_, i) => ({ tournament_id: 't', player_id: 'p' + i, seed: i, group_id: 'g' + Math.floor(i / 3), group_pos: i % 3 }));
+    for (let trial = 0; trial < 5; trial++) {
+      const ms = buildGroupFixtures('t', groups, es, 3);
+      const ps = callMatches(ms, ['1', '2'], undefined, { markerRule: 'loser', players: es.map((e) => e.player_id) });
+      ps.forEach(({ id, patch }) => Object.assign(ms.find((m) => m.id === id)!, patch));
+      expect(ms.filter((m) => m.board).map((m) => m.order_no).sort()).toEqual([1, 2]);
+    }
+  });
+});
