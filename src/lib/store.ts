@@ -5,7 +5,7 @@ import { backend, keyOf, memberships, type Row, type Table } from './backend';
 import { Outbox, type Op } from './outbox';
 import { evalVisit, type MatchState } from './scoring';
 import { stateFor } from './stats';
-import { blankMatch, buildGroupFixtures, buildKnockout, callMatches, finalMatch, groupName, progressBracket, shuffleGroupFixtures, uid } from './tournament';
+import { blankMatch, buildGroupFixtures, buildKnockout, callMatches, chooseMarker, finalMatch, groupName, progressBracket, shuffleGroupFixtures, uid } from './tournament';
 import type { Dart, Match, Player, TournamentConfig, TournamentData, Visit } from './types';
 
 type Listener = () => void;
@@ -266,6 +266,13 @@ export class TournamentStore {
     const patches = callMatches(this.data!.matches, boards, only, { markerRule: this.cfg.markerRule ?? 'loser', players: this.data!.entrants.map((e) => e.player_id) });
     for (const { id, patch } of patches) this.updateMatch(id, patch);
     return patches.length;
+  }
+
+  /** Call one particular match to a board, choosing a marker by the tournament's rule. */
+  callTo(matchId: string, board: string) {
+    const m = this.match(matchId)!;
+    const marker = chooseMarker(this.data!.matches, m, board, this.cfg.markerRule ?? 'loser', this.data!.entrants.map((e) => e.player_id));
+    this.updateMatch(matchId, { board, marker_player_id: marker });
   }
 
   /** Randomise unplayed group fixtures (order, round, who's listed first). Groups are untouched. */

@@ -11,6 +11,7 @@ import Players, { PlayerProfile } from './pages/Players';
 import TvMode from './pages/TvMode';
 import TvJoin from './pages/TvJoin';
 import Rankings from './pages/Rankings';
+import CommandCentre from './pages/CommandCentre';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
@@ -26,6 +27,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
           <Route path="/t/:id/tv" element={<TvMode />} />
           <Route path="/tv/:code" element={<TvJoin />} />
           <Route path="/rankings" element={<Rankings />} />
+          <Route path="/t/:id/control" element={<CommandCentre />} />
           <Route path="/t/:id/*" element={<TournamentLayout />} />
         </Routes>
       </HashRouter>

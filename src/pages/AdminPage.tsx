@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { backend, memberships } from '../lib/backend';
 import type { TournamentStore } from '../lib/store';
 import { computeStats, statsToCsv } from '../lib/stats';
@@ -44,6 +44,7 @@ export default function AdminPage({ s }: { s: TournamentStore }) {
 
   return (
     <div className="space-y-2">
+      <Link to={`/t/${s.id}/control`} className="flex items-center justify-center gap-2 rounded-xl bg-oche-500 py-3 font-semibold text-board-950">🎛 Open command centre</Link>
       <SectionTitle>Tournament</SectionTitle>
       <Card className="space-y-3 p-4">
         <Field label="Name">

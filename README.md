@@ -28,6 +28,7 @@ automatic league tables, brackets and player statistics.
 - **Ratings, win chances and the Order of Merit**: Elo-style ratings from every result, win chances on the bull-up screen and TV, and a season points table across tournaments (Rankings page).
 - **Match graph** of each leg (score left vs darts thrown) and a **shareable summary card** image for the group chat.
 - **Handicaps**: give players their own starting score (e.g. 401 v 501); locked once the tournament starts. Handicap matches count in tables and brackets but are left out of player stats and ratings.
+- **Command centre** (admin → *Open command centre*): the organiser's cockpit for a busy night – board wall with live scores, markers and silent-marker warnings, the queue with *why* each match is waiting (and one-tap calling or reordering), alerts that need action, every player's status, and the latest results. Laptop, tablet or phone. Shortcuts: **C** call free boards, **A** auto-call on/off.
 - **One-step TV link** (`…/#/tv/CODE`) and scan-to-join QR codes on the TV and in the invite sheet.
 - **Head-to-head records** on every player profile (wins, legs, both averages, last result).
 - **Live dashboard**: overview, group tables with qualification, bracket, results and leaderboards update in real time on every phone.
@@ -82,4 +83,4 @@ src/lib/store.ts       tournament state, realtime, all actions
 src/pages/Scorer.tsx   bull-up, scoring keypad, history/corrections, match summary
 ```
 
-Not in v1: sets format, double-in.
+Not in v1: sets format, double-in, league seasons (planned – see [docs/LEAGUE_PLAN.md](docs/LEAGUE_PLAN.md)).

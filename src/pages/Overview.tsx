@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import type { TournamentStore } from '../lib/store';
+import { useRole, type TournamentStore } from '../lib/store';
 import { finalMatch, isBye } from '../lib/tournament';
 import { MatchCard } from '../components/MatchCard';
 import { BOARDS, LeaderCard, useTournamentStats } from '../components/Leaderboard';
@@ -9,6 +9,7 @@ import { SummaryCardButton } from '../components/SummaryCard';
 
 export default function Overview({ s }: { s: TournamentStore }) {
   const d = s.data!;
+  const { isAdmin } = useRole(s.id);
   const stats = useTournamentStats(s);
   const real = d.matches.filter((m) => !isBye(m, d.matches) && !(m.stage !== 'group' && m.status === 'complete' && (!m.player1_id || !m.player2_id)));
   const done = real.filter((m) => m.status === 'complete').length;
@@ -51,6 +52,7 @@ export default function Overview({ s }: { s: TournamentStore }) {
         <div className="mt-4"><Empty>The organiser is setting up groups. {d.entrants.length} players added so far.</Empty></div>
       )}
 
+      {isAdmin && <Link to={`/t/${s.id}/control`} className="mt-3 flex items-center justify-center gap-2 rounded-xl bg-oche-500 py-3 font-semibold text-board-950">🎛 Open command centre</Link>}
       {d.tournament.status !== 'complete' && <WhoAmI s={s} />}
       {d.tournament.status !== 'setup' && d.tournament.status !== 'complete' && <BoardsPanel s={s} />}
 

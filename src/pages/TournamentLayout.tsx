@@ -80,7 +80,7 @@ export default function TournamentLayout() {
   );
 }
 
-function InviteSheet({ code, name }: { code: string; name: string }) {
+export function InviteSheet({ code, name }: { code: string; name: string }) {
   const copy = async (text: string, what: string) => { try { await navigator.clipboard.writeText(text); toastOk(`${what} copied`); } catch { /* ignore */ } };
   const nativeShare = async () => {
     try { await navigator.share?.({ title: name, text: `Join ${name} – code ${code}`, url: joinLink(code) }); } catch { /* cancelled */ }
