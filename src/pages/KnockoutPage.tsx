@@ -6,7 +6,7 @@ import type { Match, Stage } from '../lib/types';
 import { MatchCard } from '../components/MatchCard';
 import { Button, Empty, Modal, Select, SectionTitle, useConfirm } from '../components/ui';
 
-function Bracket({ s, stage, onEdit }: { s: TournamentStore; stage: Stage; onEdit?: (m: Match) => void }) {
+export function Bracket({ s, stage, onEdit }: { s: TournamentStore; stage: Stage; onEdit?: (m: Match) => void }) {
   const ms = s.data!.matches.filter((m) => m.stage === stage);
   const main = ms.filter((m) => m.round !== '3P');
   const rounds = [...new Set(main.map((m) => m.round_index))].sort((a, b) => a - b);

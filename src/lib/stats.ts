@@ -112,3 +112,44 @@ export function statsToCsv(rows: PlayerStats[], nameOf: (id: string) => string) 
   const esc = (v: string | number) => { const t = String(v); return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
   return [cols.map((c) => c[0]).join(','), ...rows.map((r) => cols.map((c) => esc(c[1](r))).join(','))].join('\n');
 }
+
+export interface HeadToHead {
+  opponentId: string;
+  played: number; won: number; lost: number;
+  legsFor: number; legsAgainst: number;
+  avg: number; oppAvg: number;          // both players' 3-dart averages in these meetings
+  lastPlayed: string | null;
+  lastWon: boolean | null;
+}
+
+/** Record against every opponent, from completed matches only. Most-played first. */
+export function headToHead(playerId: string, inputs: MatchInput[], legs: LegRow[], visits: Visit[]): HeadToHead[] {
+  const byOpp = new Map<string, MatchInput[]>();
+  for (const i of inputs) {
+    const m = i.match;
+    if (m.status !== 'complete' || !m.player1_id || !m.player2_id || !m.winner_id) continue;
+    if (m.player1_id !== playerId && m.player2_id !== playerId) continue;
+    const opp = m.player1_id === playerId ? m.player2_id : m.player1_id;
+    if (!byOpp.has(opp)) byOpp.set(opp, []);
+    byOpp.get(opp)!.push(i);
+  }
+  const out: HeadToHead[] = [];
+  for (const [opp, ms] of byOpp) {
+    const ids = new Set(ms.map((i) => i.match.id));
+    const st = computeStats(ms, legs, visits.filter((v) => ids.has(v.match_id)), [playerId, opp]);
+    let legsFor = 0, legsAgainst = 0;
+    for (const { match: m } of ms) {
+      const mine = m.player1_id === playerId;
+      legsFor += mine ? m.p1_legs : m.p2_legs;
+      legsAgainst += mine ? m.p2_legs : m.p1_legs;
+    }
+    const last = [...ms].sort((a, b) => (b.match.completed_at ?? '').localeCompare(a.match.completed_at ?? '') || b.match.order_no - a.match.order_no)[0].match;
+    const won = ms.filter((i) => i.match.winner_id === playerId).length;
+    out.push({
+      opponentId: opp, played: ms.length, won, lost: ms.length - won, legsFor, legsAgainst,
+      avg: st.get(playerId)!.avg, oppAvg: st.get(opp)!.avg,
+      lastPlayed: last.completed_at, lastWon: last.winner_id === playerId,
+    });
+  }
+  return out.sort((a, b) => b.played - a.played || b.won - a.won);
+}

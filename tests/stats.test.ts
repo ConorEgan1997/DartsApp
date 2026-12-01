@@ -232,3 +232,30 @@ describe('random matches: app statistics = independently computed truth', () => 
     expect(s.highestMatchAvg).toBeCloseTo(hma, 9);
   });
 });
+
+// ---------------------------------------------------------------- 3. head-to-head
+import { headToHead } from '../src/lib/stats';
+describe('head-to-head records', () => {
+  it('counts wins, legs and both averages per opponent, from finished matches only', () => {
+    const cfg = defaultConfig();
+    let n = 0;
+    const mk = (p1: string, p2: string, winner: string, l1: number, l2: number, when: string, status: Match['status'] = 'complete'): Match =>
+      ({ ...blankMatch({ tournament_id: 't', stage: 'group', round: 'G', best_of: 3, player1_id: p1, player2_id: p2 }), id: 'h' + n++, bull_up_winner_id: p1, status, winner_id: status === 'complete' ? winner : null, p1_legs: l1, p2_legs: l2, completed_at: when });
+    const ms = [
+      mk('A', 'B', 'A', 2, 1, '2026-01-01'), mk('B', 'A', 'B', 2, 0, '2026-02-01'), mk('A', 'B', 'A', 2, 0, '2026-03-01'),
+      mk('A', 'C', 'C', 0, 2, '2026-01-05'),
+      mk('A', 'B', 'A', 1, 0, '2026-04-01', 'live'), // unfinished: ignored
+    ];
+    // one visit each in the first A–B match so averages are testable: A 100 (3 darts), B 60 (3 darts)
+    const vs: Visit[] = [
+      { id: 'x1', match_id: 'h0', tournament_id: 't', leg_no: 1, seq: 0, player_id: 'A', darts: null, total: 100, darts_used: 3, dbl_attempts: 0 },
+      { id: 'x2', match_id: 'h0', tournament_id: 't', leg_no: 1, seq: 1, player_id: 'B', darts: null, total: 60, darts_used: 3, dbl_attempts: 0 },
+    ];
+    const h = headToHead('A', ms.map((match) => ({ match, tournament: { config: cfg } })), [], vs);
+    expect(h.map((x) => x.opponentId)).toEqual(['B', 'C']);
+    expect(h[0]).toMatchObject({ played: 3, won: 2, lost: 1, legsFor: 4, legsAgainst: 3, lastPlayed: '2026-03-01', lastWon: true });
+    expect(h[0].avg).toBeCloseTo(100, 9);
+    expect(h[0].oppAvg).toBeCloseTo(60, 9);
+    expect(h[1]).toMatchObject({ played: 1, won: 0, lost: 1, legsFor: 0, legsAgainst: 2, lastWon: false });
+  });
+});

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { backend, type Career } from '../lib/backend';
-import { computeStats, fmt } from '../lib/stats';
+import { computeStats, fmt, headToHead } from '../lib/stats';
 import { finalMatch, roundLabel } from '../lib/tournament';
 import type { Match, Player } from '../lib/types';
 import { TopBar } from '../components/TopBar';
@@ -52,23 +52,25 @@ export function PlayerProfile() {
   const { pid = '' } = useParams();
   const [career, setCareer] = useState<Career | null>(null);
   const [name, setName] = useState('');
+  const [names, setNames] = useState<Map<string, string>>(new Map());
   const [err, setErr] = useState('');
   useEffect(() => {
     backend.init().then(async () => {
       const [c, ps] = await Promise.all([backend.career(pid), backend.listPlayers()]);
       setCareer(c); setName(ps.find((p) => p.id === pid)?.name ?? 'Player');
+      setNames(new Map(ps.map((p) => [p.id, p.name])));
     }).catch((e) => setErr(e.message));
   }, [pid]);
 
-  const { overall, perT } = useMemo(() => {
-    if (!career) return { overall: null, perT: [] as any[] };
+  const { overall, perT, h2h } = useMemo(() => {
+    if (!career) return { overall: null, perT: [] as any[], h2h: [] as ReturnType<typeof headToHead> };
     const tById = new Map(career.tournaments.map((t) => [t.id, t]));
     const inputs = career.matches.filter((m) => tById.has(m.tournament_id)).map((match) => ({ match, tournament: tById.get(match.tournament_id)! }));
     const overall = computeStats(inputs, career.legs, career.visits, [pid]).get(pid)!;
     const perT = [...career.tournaments].sort((a, b) => b.created_at.localeCompare(a.created_at)).map((t) => ({
       t, stats: computeStats(inputs.filter((i) => i.match.tournament_id === t.id), career.legs, career.visits, [pid]).get(pid)!, result: resultIn(t, career.matches, pid),
     }));
-    return { overall, perT };
+    return { overall, perT, h2h: headToHead(pid, inputs, career.legs, career.visits) };
   }, [career, pid]);
 
   const titles = perT.filter((x) => x.result?.label === 'Champion').length;
@@ -89,6 +91,27 @@ export function PlayerProfile() {
                 <Card key={k} className="p-3"><div className="text-[11px] uppercase tracking-wide text-white/45">{k}</div><div className="font-display text-2xl font-bold">{v}</div></Card>
               ))}
             </div>
+            <SectionTitle>Head-to-head</SectionTitle>
+            {h2h.length === 0 ? <Empty>No finished matches yet.</Empty> : (
+              <Card className="divide-y divide-white/5">
+                {h2h.map((h) => {
+                  const ahead = h.won > h.lost, behind = h.won < h.lost;
+                  return (
+                    <Link key={h.opponentId} to={`/players/${h.opponentId}`} className="flex items-center gap-3 px-4 py-3 hover:bg-white/[0.03]">
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-semibold">v {names.get(h.opponentId) ?? 'Player'}</div>
+                        <div className="text-xs text-white/45">
+                          {h.played} {h.played === 1 ? 'match' : 'matches'} · legs {h.legsFor}–{h.legsAgainst} · avg {fmt(h.avg)} v {fmt(h.oppAvg)}
+                          {h.lastWon !== null && <> · last: <span className={h.lastWon ? 'text-oche-400' : 'text-flight-400'}>{h.lastWon ? 'won' : 'lost'}</span></>}
+                        </div>
+                      </div>
+                      <div className={ahead ? 'font-display text-2xl font-bold text-oche-400' : behind ? 'font-display text-2xl font-bold text-flight-400' : 'font-display text-2xl font-bold text-white/70'}>{h.won}–{h.lost}</div>
+                    </Link>
+                  );
+                })}
+              </Card>
+            )}
+
             <SectionTitle>Tournament history</SectionTitle>
             {perT.length === 0 ? <Empty>No tournaments yet.</Empty> : (
               <div className="space-y-2">

@@ -22,6 +22,9 @@ automatic league tables, brackets and player statistics.
 - **Bull-up screen before every match** (who throws first); starter alternates each leg (configurable); optional new bull-up for a deciding leg; admin-only override.
 - **Knockout** bracket generated from group positions (group winners kept apart from their runners-up where possible), byes for odd sizes, third-place playoff, optional plate for non-qualifiers, manual slot adjustments, automatic progression.
 - **Statistics** calculated only from darts entered: 3-dart average, first-9 average, highest checkout, checkout %, 180s / 140+ / 100+ / 80+, highest visit, most consecutive 180s, best leg, legs and match win %, highest match average, points and darts. Leaderboards per tournament, CSV/JSON export, and **player profiles** with career stats and achievements across tournaments.
+- **Works through Wi-Fi drops**: every score is saved on the phone first and sent in order; if the connection drops, scoring carries on, an *Offline · N waiting* badge shows, and everything sends automatically when it's back – even if the app was closed in between.
+- **TV mode** (`📺` on the Overview): a big-screen view for a pub TV or laptop that cycles through live scores, group tables, the bracket, leaders and upcoming matches, with the join code on screen.
+- **Head-to-head records** on every player profile (wins, legs, both averages, last result).
 - **Live dashboard**: overview, group tables with qualification, bracket, results and leaderboards update in real time on every phone.
 
 ## Setup (about 10 minutes, all free)
@@ -39,7 +42,16 @@ To share codes between phones, connect a free Supabase project:
 
 The site is published at `https://<your-user>.github.io/<repo>/`.
 
-Free-tier note: Supabase pauses projects after a week of no activity; un-pause it from the dashboard before a tournament night.
+### Keep-alive and backups
+
+Free Supabase projects pause after a week without activity. The **Keep Supabase awake + backup** workflow runs every Monday and Thursday: it signs in, checks the database is healthy and records the run in `backups/last-run.txt`. Nothing to set up.
+
+Optional encrypted backups (the repo is public, so backups are AES-256 encrypted):
+1. In Supabase → **Project Settings → API Keys**, create a **secret** key.
+2. In GitHub → **Settings → Secrets and variables → Actions**, add `SUPABASE_SECRET_KEY` (that key) and `BACKUP_PASSPHRASE` (a long passphrase you keep somewhere safe).
+3. Run the workflow from the **Actions** tab, or wait for the next scheduled run. `backups/dartsapp-backup.json.gpg` appears; older copies are in its git history.
+
+To restore: `gpg -d backups/dartsapp-backup.json.gpg > backup.json`, then `SUPABASE_URL=… SUPABASE_SECRET_KEY=… node scripts/restore.mjs backup.json`.
 
 ## Local development
 
