@@ -39,6 +39,9 @@ export default function Overview({ s }: { s: TournamentStore }) {
       </div>
 
       {d.tournament.status !== 'setup' && (
+        <Link to="/rankings" className="mt-3 flex items-center justify-center gap-2 rounded-xl border border-white/10 bg-board-900 py-2.5 text-sm text-white/80 hover:border-oche-500/40">🏆 Rankings & Order of Merit</Link>
+      )}
+      {d.tournament.status !== 'setup' && (
         <Link to={`/t/${s.id}/tv`} className="mt-3 flex items-center justify-center gap-2 rounded-xl border border-white/10 bg-board-900 py-2.5 text-sm text-white/80 hover:border-oche-500/40">📺 TV mode <span className="text-white/40">– big screen for the pub TV or a laptop</span></Link>
       )}
 

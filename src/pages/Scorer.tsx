@@ -6,6 +6,8 @@ import { computeStats, fmt, matchPlayerStats } from '../lib/stats';
 import { roundLabel } from '../lib/tournament';
 import type { Dart, Match, Visit } from '../lib/types';
 import { SyncBadge } from '../components/SyncBadge';
+import { WinChance } from '../components/WinChance';
+import { useRatings } from '../lib/useRatings';
 import { Button, Input, Modal, Segmented, Spinner, cx, tapGuard, toastErr, useConfirm } from '../components/ui';
 
 type Mode = 'total' | 'darts';
@@ -94,6 +96,7 @@ function ScorerInner({ s, m }: { s: TournamentStore; m: Match }) {
 // ------------------------------------------------------------------ claim / spectate
 function Spectate({ s, m, st, back, defaultName }: { s: TournamentStore; m: Match; st: MatchState; back: string; defaultName: string }) {
   const { isAdmin } = useRole(s.id);
+  const { ratings } = useRatings(s);
   const confirm = useConfirm();
   const [name, setName] = useState(defaultName);
   const [busy, setBusy] = useState(false);
@@ -124,6 +127,7 @@ function Spectate({ s, m, st, back, defaultName }: { s: TournamentStore; m: Matc
         <div className="px-4 pt-10 text-center font-display text-4xl font-bold">{s.name(m.player1_id)} <span className="text-white/30">vs</span> {s.name(m.player2_id)}</div>
       )}
       <div className="mx-auto mt-6 w-full max-w-md flex-1 px-4">
+        <div className="mb-4"><WinChance ratings={ratings} p1={m.player1_id!} p2={m.player2_id!} name={s.name} /></div>
         {taken ? (
           <div className="rounded-2xl border border-oche-500/30 bg-oche-500/10 p-4 text-center">
             <div className="text-xs uppercase tracking-widest text-oche-400">Live · watching</div>
@@ -167,6 +171,7 @@ function RecentVisits({ s, m, st }: { s: TournamentStore; m: Match; st: MatchSta
 // ------------------------------------------------------------------ bull-up
 function BullUp({ s, m, back, deciding, legNo }: { s: TournamentStore; m: Match; back: string; deciding?: boolean; legNo?: number }) {
   const { isAdmin } = useRole(s.id);
+  const { ratings } = useRatings(s);
   const confirm = useConfirm();
   const pick = (pid: string) => (deciding ? s.decidingBullUp(m.id, legNo!, pid) : s.bullUp(m.id, pid));
   return (
@@ -180,6 +185,7 @@ function BullUp({ s, m, back, deciding, legNo }: { s: TournamentStore; m: Match;
         <div className="mb-2 text-xs uppercase tracking-[0.35em] text-oche-400">{deciding ? `Deciding leg ${legNo}` : 'Match'}</div>
         <div className="font-display text-4xl font-bold leading-tight">{s.name(m.player1_id)} <span className="text-white/30">vs</span> {s.name(m.player2_id)}</div>
         {deciding && <div className="mt-1 font-display text-2xl text-white/60">{m.p1_legs} – {m.p2_legs}</div>}
+        {!deciding && <div className="mt-5 w-full max-w-md"><WinChance ratings={ratings} p1={m.player1_id!} p2={m.player2_id!} name={s.name} /></div>}
         <div className="my-10 flex h-28 w-28 items-center justify-center rounded-full border-4 border-flight-500 bg-board-900">
           <div className="h-10 w-10 rounded-full border-4 border-oche-500 bg-flight-500" />
         </div>

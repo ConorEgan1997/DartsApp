@@ -78,7 +78,10 @@ export default function Home() {
             </div>
           </>
         )}
-        <Link to="/players" className="mt-6 block text-center text-sm text-white/50 underline">Player profiles & career stats</Link>
+        <div className="mt-6 grid grid-cols-2 gap-2">
+          <Link to="/rankings" className="rounded-xl border border-white/10 bg-board-900 px-4 py-3 text-center text-sm hover:border-oche-500/40">🏆 Rankings</Link>
+          <Link to="/players" className="rounded-xl border border-white/10 bg-board-900 px-4 py-3 text-center text-sm hover:border-oche-500/40">👤 Player profiles</Link>
+        </div>
       </div>
     </div>
   );

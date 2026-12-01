@@ -11,6 +11,8 @@ import { Bracket } from './KnockoutPage';
 import { Logo } from '../components/Logo';
 import { Spinner, cx } from '../components/ui';
 import { QR, joinLink } from '../components/QR';
+import { useRatings } from '../lib/useRatings';
+import { START_RATING, winChance } from '../lib/ratings';
 
 type Slide = 'live' | 'groups' | 'bracket' | 'leaders' | 'next' | 'champion' | 'join';
 const SLIDE_SECONDS = 15;
@@ -163,13 +165,16 @@ function LiveSlide({ s, live, page, pages, total }: { s: TournamentStore; live: 
 
 function LiveCard({ s, m, big }: { s: TournamentStore; m: Match; big: boolean }) {
   const st = s.state(m);
+  const { ratings } = useRatings(s);
+  const ra = ratings?.get(m.player1_id!), rb = ratings?.get(m.player2_id!);
+  const chance = ra?.played || rb?.played ? Math.round(winChance(ra?.rating ?? START_RATING, rb?.rating ?? START_RATING) * 100) : null;
   const leg = st.currentLeg;
   const stage = m.stage === 'group' ? s.data!.groups.find((g) => g.id === m.group_id)?.name : (m.stage === 'plate' ? 'Plate ' : '') + roundLabel(m.round);
   return (
     <div className="flex min-h-0 flex-col rounded-[calc(var(--u)*2)] border border-white/10 bg-board-900 p-[calc(var(--u)*2)]">
       <div className="mb-[calc(var(--u)*1)] flex justify-between text-[max(12px,calc(var(--u)*1.8))] uppercase tracking-widest text-white/45">
         <span>{stage}{m.board ? ` · Board ${m.board}` : ''}</span>
-        <span>{leg ? `Leg ${leg.legNo}` : ''} · first to {st.legsToWin}</span>
+        <span>{chance !== null && <span className="mr-[calc(var(--u)*1.5)] normal-case tracking-normal text-white/60">pre-match {chance}–{100 - chance}</span>}{leg ? `Leg ${leg.legNo}` : ''} · first to {st.legsToWin}</span>
       </div>
       <div className="grid flex-1 grid-cols-2 gap-[calc(var(--u)*1.5)]">
         {[m.player1_id!, m.player2_id!].map((pid) => {

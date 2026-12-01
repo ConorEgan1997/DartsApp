@@ -3,6 +3,7 @@
 //  * LocalBackend    – this browser only (localStorage), for trying the app with zero setup
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { LegRow, Match, Player, Role, Tournament, TournamentConfig, TournamentData, Visit } from './types';
+import type { Results } from './ratings';
 import { generateCode, uid } from './tournament';
 import { SUPABASE_KEY, SUPABASE_URL } from '../config';
 
@@ -25,6 +26,8 @@ export interface Backend {
   load(tournamentId: string): Promise<TournamentData>;
   listPlayers(): Promise<Player[]>;
   career(playerId: string): Promise<Career>;
+  /** Finished results from every tournament (ratings, Order of Merit). */
+  results(): Promise<Results>;
   insert(table: Table, rows: Row[]): Promise<void>;
   update(table: Table, match: Row, patch: Row): Promise<void>;
   remove(table: Table, match: Row): Promise<void>;
@@ -94,6 +97,11 @@ class SupabaseBackend implements Backend {
   }
   async listPlayers() { return this.ok(await this.sb.from('players').select('id,name,created_at').order('name')) as Player[]; }
   async career(playerId: string) { return this.ok(await this.sb.rpc('player_career', { p_player: playerId })) as Career; }
+  async results() {
+    const r = await this.sb.rpc('results_feed');
+    if (r.error && /results_feed|could not find the function/i.test(r.error.message)) throw new Error('Rankings need one more setup step: run setup part 5 (004_results_feed.sql) in Supabase.');
+    return this.ok(r) as Results;
+  }
   async insert(table: Table, rows: Row[]) { if (rows.length) this.ok(await this.sb.from(table).insert(rows)); }
   async update(table: Table, match: Row, patch: Row) { this.ok(await this.sb.from(table).update(patch).match(match)); }
   async remove(table: Table, match: Row) { this.ok(await this.sb.from(table).delete().match(match)); }
@@ -191,6 +199,14 @@ class LocalBackend implements Backend {
     const mids = new Set(matches.map((m) => m.id));
     const tids = new Set(db.tournament_players.filter((e) => e.player_id === pid).map((e) => e.tournament_id));
     return { tournaments: db.tournaments.filter((t) => tids.has(t.id)) as any, matches, legs: db.legs.filter((l) => mids.has(l.match_id)) as any, visits: db.visits.filter((v) => mids.has(v.match_id)) as any };
+  }
+  async results(): Promise<Results> {
+    const db = this.read();
+    return {
+      tournaments: db.tournaments.map((t) => ({ id: t.id, name: t.name, status: t.status, winner_id: t.winner_id, created_at: t.created_at })),
+      matches: db.matches.filter((m) => m.status === 'complete' && m.player1_id && m.player2_id) as any,
+      players: db.players.map((p) => ({ id: p.id, name: p.name })),
+    };
   }
   async insert(table: Table, rows: Row[]) {
     this.net();

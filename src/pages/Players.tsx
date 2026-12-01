@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { backend, type Career } from '../lib/backend';
 import { computeStats, fmt, headToHead } from '../lib/stats';
+import { useRatings } from '../lib/useRatings';
 import { finalMatch, roundLabel } from '../lib/tournament';
 import type { Match, Player } from '../lib/types';
 import { TopBar } from '../components/TopBar';
@@ -74,6 +75,9 @@ export function PlayerProfile() {
   }, [career, pid]);
 
   const titles = perT.filter((x) => x.result?.label === 'Champion').length;
+  const { ratings } = useRatings(undefined, true);
+  const myRating = ratings?.get(pid);
+  const rank = ratings ? [...ratings.values()].filter((r) => r.played > 0).sort((a, b) => b.rating - a.rating).findIndex((r) => r.playerId === pid) + 1 : 0;
   return (
     <div className="board-bg min-h-screen">
       <TopBar title={name || 'Player'} back="/players" sub={overall ? `${perT.length} tournament${perT.length === 1 ? '' : 's'}${titles ? ` · ${titles} title${titles > 1 ? 's' : ''} 🏆` : ''}` : undefined} />
@@ -81,6 +85,13 @@ export function PlayerProfile() {
         {err && <p className="text-flight-400">{err}</p>}
         {!overall ? <Spinner /> : (
           <>
+            {myRating && myRating.played > 0 && (
+              <Card className="mb-2 flex items-center gap-4 p-4">
+                <div><div className="text-[11px] uppercase tracking-wide text-white/45">Rating</div><div className="font-display text-4xl font-extrabold text-oche-400">{Math.round(myRating.rating)}</div></div>
+                <div className="text-sm text-white/60">{rank ? <>Ranked <b className="text-white">#{rank}</b></> : null} · peak {Math.round(myRating.peak)}</div>
+                <Sparkline values={[1500, ...myRating.history.map((h) => h.rating)]} className="ml-auto h-10 w-28" />
+              </Card>
+            )}
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               {([
                 ['Average', fmt(overall.avg)], ['Matches', `${overall.matchesWon}W ${overall.matchesLost}L`], ['Win %', `${fmt(overall.matchWinPct, 0)}%`], ['Highest checkout', overall.highestCheckout || '–'],
@@ -131,4 +142,11 @@ export function PlayerProfile() {
       </div>
     </div>
   );
+}
+
+function Sparkline({ values, className }: { values: number[]; className?: string }) {
+  if (values.length < 2) return null;
+  const min = Math.min(...values), max = Math.max(...values), span = max - min || 1;
+  const pts = values.map((v, i) => `${(i / (values.length - 1)) * 100},${30 - ((v - min) / span) * 28 - 1}`).join(' ');
+  return <svg viewBox="0 0 100 30" preserveAspectRatio="none" className={className} aria-label="Rating over time"><polyline points={pts} fill="none" stroke="#22c55e" strokeWidth="2" vectorEffect="non-scaling-stroke" /></svg>;
 }

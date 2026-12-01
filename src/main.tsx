@@ -10,6 +10,7 @@ import Scorer from './pages/Scorer';
 import Players, { PlayerProfile } from './pages/Players';
 import TvMode from './pages/TvMode';
 import TvJoin from './pages/TvJoin';
+import Rankings from './pages/Rankings';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
@@ -24,6 +25,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
           <Route path="/t/:id/match/:mid" element={<Scorer />} />
           <Route path="/t/:id/tv" element={<TvMode />} />
           <Route path="/tv/:code" element={<TvJoin />} />
+          <Route path="/rankings" element={<Rankings />} />
           <Route path="/t/:id/*" element={<TournamentLayout />} />
         </Routes>
       </HashRouter>
