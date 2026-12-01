@@ -40,8 +40,8 @@ function Tv({ s }: { s: TournamentStore }) {
     if (upcoming.length) rest.push('next');
     return live.length ? rest.flatMap((r) => ['live' as Slide, r]) : rest;
   }, [live.length > 0, hasKo, upcoming.length > 0, d.tournament.status, d.groups.length]);
-
   const portrait = usePortrait();
+
   const [i, setI] = useState(0);
   const [paused, setPaused] = useState(false);
   const [now, setNow] = useState(Date.now());
@@ -52,6 +52,15 @@ function Tv({ s }: { s: TournamentStore }) {
     return () => clearTimeout(t);
   }, [i, paused, slides.length]);
   const slide = slides[i % slides.length] ?? 'leaders';
+  const perPage = portrait ? 2 : 4;
+  const livePages = Math.max(1, Math.ceil(live.length / perPage));
+  // each time the live slide comes round, show the next page of games
+  const [liveTurn, setLiveTurn] = useState(0);
+  const lastLiveI = useRef(-1);
+  useEffect(() => { if (slide === 'live' && lastLiveI.current !== i) { lastLiveI.current = i; setLiveTurn((t) => t + 1); } }, [i, slide]);
+  const livePage = livePages > 1 ? Math.max(0, liveTurn - 1) % livePages : 0;
+  // board order so each page is stable: by board number, then match number
+  const liveSorted = [...live].sort((a, b) => (a.board ?? '~').localeCompare(b.board ?? '~', undefined, { numeric: true }) || a.order_no - b.order_no);
 
   const full = () => { const el = document.documentElement; (document.fullscreenElement ? document.exitFullscreen() : el.requestFullscreen?.())?.catch?.(() => {}); };
   const joinUrl = `${location.origin}${location.pathname}#/join/${d.tournament.code}`;
@@ -62,7 +71,7 @@ function Tv({ s }: { s: TournamentStore }) {
         <Logo size={44} />
         <div className="min-w-0 flex-1">
           <div className="truncate font-display text-[calc(var(--u)*4.4)] font-extrabold leading-none">{d.tournament.name}</div>
-          <div className="text-[max(12px,calc(var(--u)*1.8))] uppercase tracking-[0.3em] text-oche-400">{LABEL[slide]}</div>
+          <div className="text-[max(12px,calc(var(--u)*1.8))] uppercase tracking-[0.3em] text-oche-400">{slide === 'live' && livePages > 1 ? `Live · ${live.length} games · ${livePage + 1}/${livePages}` : LABEL[slide]}</div>
         </div>
         <div className="text-right">
           <div className="text-[max(12px,calc(var(--u)*1.5))] uppercase tracking-widest text-white/50">Join with code</div>
@@ -73,7 +82,7 @@ function Tv({ s }: { s: TournamentStore }) {
 
       <main className="relative flex-1 overflow-y-auto px-[2.5vw] pb-[calc(var(--u)*1)]" onClick={() => setI((x) => (x + 1) % slides.length)}>
         <div key={slide + i} className="animate-pop h-full">
-          {slide === 'live' && <LiveSlide s={s} live={live} />}
+          {slide === 'live' && <LiveSlide s={s} live={liveSorted.slice(livePage * perPage, livePage * perPage + perPage)} page={livePage} pages={livePages} total={live.length} />}
           {slide === 'groups' && <GroupsSlide s={s} />}
           {slide === 'bracket' && <FitToScreen><Bracket s={s} stage="ko" /></FitToScreen>}
           {slide === 'leaders' && <LeadersSlide s={s} />}
@@ -126,12 +135,13 @@ function FitToScreen({ children }: { children: React.ReactNode }) {
   );
 }
 
-function LiveSlide({ s, live }: { s: TournamentStore; live: Match[] }) {
+function LiveSlide({ s, live, page, pages, total }: { s: TournamentStore; live: Match[]; page: number; pages: number; total: number }) {
   const portrait = usePortrait();
-  const cols = live.length === 1 || portrait ? 'grid-cols-1' : live.length <= 4 ? 'grid-cols-2' : 'grid-cols-3';
+  const cols = live.length === 1 || portrait ? 'grid-cols-1' : 'grid-cols-2';
   return (
     <div className={cx('grid h-full gap-[1.5vw]', cols)}>
-      {live.slice(0, 6).map((m) => <LiveCard key={m.id} s={s} m={m} big={live.length === 1 && !portrait} />)}
+      {live.map((m) => <LiveCard key={m.id} s={s} m={m} big={total === 1 && !portrait} />)}
+
     </div>
   );
 }
