@@ -1,5 +1,5 @@
 // Big-screen view for a pub TV or laptop: cycles through live scores, tables, bracket and leaders.
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
 import { useRole, useTournament, type TournamentStore } from '../lib/store';
 import { checkoutRoute, dartLabel } from '../lib/scoring';
@@ -74,7 +74,7 @@ function Tv({ s }: { s: TournamentStore }) {
         <div key={slide + i} className="animate-pop h-full">
           {slide === 'live' && <LiveSlide s={s} live={live} />}
           {slide === 'groups' && <GroupsSlide s={s} />}
-          {slide === 'bracket' && <div className="flex h-full items-center overflow-hidden text-[2vh] [&_.w-60]:w-[18vw]"><Bracket s={s} stage="ko" /></div>}
+          {slide === 'bracket' && <FitToScreen><Bracket s={s} stage="ko" /></FitToScreen>}
           {slide === 'leaders' && <LeadersSlide s={s} />}
           {slide === 'next' && <NextSlide s={s} upcoming={upcoming.slice(0, 8)} />}
           {slide === 'champion' && <ChampionSlide s={s} />}
@@ -90,6 +90,30 @@ function Tv({ s }: { s: TournamentStore }) {
         <Link to={`/t/${s.id}`} className="rounded-lg bg-board-800 px-3 py-1 text-white/70">Exit</Link>
         <span className="hidden truncate lg:inline">{joinUrl}</span>
       </footer>
+    </div>
+  );
+}
+
+/** Scales its content up (or down) to fill the slide area, keeping proportions. */
+function FitToScreen({ children }: { children: React.ReactNode }) {
+  const outer = useRef<HTMLDivElement>(null);
+  const inner = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(1);
+  useLayoutEffect(() => {
+    const fit = () => {
+      if (!outer.current || !inner.current) return;
+      const w = inner.current.scrollWidth, h = inner.current.scrollHeight;
+      if (!w || !h) return;
+      setScale(Math.min(outer.current.clientWidth / w, outer.current.clientHeight / h, 3));
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    if (outer.current) ro.observe(outer.current);
+    return () => ro.disconnect();
+  }, []);
+  return (
+    <div ref={outer} className="flex h-full w-full items-center justify-center overflow-hidden">
+      <div ref={inner} className="w-max shrink-0 [&_.overflow-x-auto]:overflow-visible" style={{ transform: `scale(${scale})`, transformOrigin: 'center' }}>{children}</div>
     </div>
   );
 }
