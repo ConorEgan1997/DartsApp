@@ -79,6 +79,16 @@ export const minDartsToFinish = (rem: number, rule: OutRule) => {
   return Infinity;
 };
 
+/**
+ * Most darts that can have been thrown at a finishing double in a visit of `darts` darts from `rem`.
+ * The first (minDartsToFinish - 1) darts must be set-up darts, e.g. 141 → 1, 100 → 2, 40 → 3.
+ */
+export function maxDoubleAttempts(rem: number, rule: OutRule, darts = 3) {
+  const need = minDartsToFinish(rem, rule);
+  if (!Number.isFinite(need)) return 0;
+  return Math.max(0, Math.min(darts, darts - (need - 1)));
+}
+
 // ---- visit evaluation ------------------------------------------------------
 export interface VisitResult {
   scored: number;       // points counted (0 on bust)
@@ -121,16 +131,16 @@ export function evalVisit(before: number, v: VisitInput, rule: OutRule): VisitRe
     return { scored: 0, before, after: before, bust: false, checkout: false, darts: 3, dblAttempts: 0, error: `${t} is not a possible score` };
   const after = before - t;
   if (v.bust || after < 0 || isDeadScore(after, rule)) {
-    return { scored: 0, before, after: before, bust: true, checkout: false, darts: 3, dblAttempts: v.dbl_attempts || 0 };
+    return { scored: 0, before, after: before, bust: true, checkout: false, darts: 3, dblAttempts: Math.min(v.dbl_attempts || 0, maxDoubleAttempts(before, rule)) };
   }
   if (after === 0) {
     const need = minDartsToFinish(before, rule);
     const used = v.darts_used || 3;
     if (need > 3) return { scored: 0, before, after: before, bust: true, checkout: false, darts: 3, dblAttempts: 0, error: `${before} cannot be checked out` };
     if (used < need) return { scored: 0, before, after: before, bust: false, checkout: false, darts: used, dblAttempts: 0, error: `${before} needs at least ${need} darts` };
-    return { scored: t, before, after: 0, bust: false, checkout: true, darts: used, dblAttempts: Math.max(1, v.dbl_attempts || 1) };
+    return { scored: t, before, after: 0, bust: false, checkout: true, darts: used, dblAttempts: Math.min(Math.max(1, v.dbl_attempts || 1), maxDoubleAttempts(before, rule, used)) };
   }
-  return { scored: t, before, after, bust: false, checkout: false, darts: 3, dblAttempts: v.dbl_attempts || 0 };
+  return { scored: t, before, after, bust: false, checkout: false, darts: 3, dblAttempts: Math.min(v.dbl_attempts || 0, maxDoubleAttempts(before, rule)) };
 }
 
 // ---- match replay ----------------------------------------------------------

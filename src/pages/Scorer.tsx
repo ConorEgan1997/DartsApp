@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useRole, useTournament, type TournamentStore } from '../lib/store';
-import { canFinishOneDart, checkoutRoute, dartLabel, dartValue, evalVisit, IMPOSSIBLE_VISITS, minDartsToFinish, type MatchState } from '../lib/scoring';
+import { canFinishOneDart, checkoutRoute, dartLabel, dartValue, evalVisit, IMPOSSIBLE_VISITS, maxDoubleAttempts, minDartsToFinish, type MatchState } from '../lib/scoring';
 import { computeStats, fmt, matchPlayerStats } from '../lib/stats';
 import { roundLabel } from '../lib/tournament';
 import type { Dart, Match, Visit } from '../lib/types';
@@ -392,15 +392,15 @@ function Live({ s, m, st, back }: { s: TournamentStore; m: Match; st: MatchState
       )}
 
       <Modal open={prompt?.kind === 'checkout'} onClose={() => setPrompt(null)} title={`Checkout ${prompt?.total}?`}>
-        {prompt?.kind === 'checkout' && <CheckoutPrompt rem={rem} rule={rule} onBust={() => submit({ darts: null, total: prompt.total, bust: true, dbl_attempts: canFinishOneDart(rem, rule) ? 3 : 1 })}
+        {prompt?.kind === 'checkout' && <CheckoutPrompt rem={rem} rule={rule} onBust={() => submit({ darts: null, total: prompt.total, bust: true, dbl_attempts: maxDoubleAttempts(rem, rule) })}
           onConfirm={(used, att) => submit({ darts: null, total: prompt.total, darts_used: used, dbl_attempts: att })} />}
       </Modal>
       <Modal open={prompt?.kind === 'doubles'} onClose={() => setPrompt(null)} title="Darts at a double?">
         {prompt?.kind === 'doubles' && (
           <>
             <p className="mb-3 text-sm text-white/50">For checkout %. {prompt.total} scored from {rem}.</p>
-            <div className="grid grid-cols-4 gap-2">
-              {[0, 1, 2, 3].map((n) => <Key key={n} label={`${n} at double`} onPress={() => submit({ darts: null, total: prompt.total, dbl_attempts: n })} className="bg-board-700 py-5 font-display text-3xl font-bold">{n}</Key>)}
+            <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${maxDoubleAttempts(rem, rule) + 1}, 1fr)` }}>
+              {Array.from({ length: maxDoubleAttempts(rem, rule) + 1 }, (_, n) => n).map((n) => <Key key={n} label={`${n} at double`} onPress={() => submit({ darts: null, total: prompt.total, dbl_attempts: n })} className="bg-board-700 py-5 font-display text-3xl font-bold">{n}</Key>)}
             </div>
           </>
         )}
@@ -413,29 +413,34 @@ function Live({ s, m, st, back }: { s: TournamentStore; m: Match; st: MatchState
 function CheckoutPrompt({ rem, rule, onConfirm, onBust }: { rem: number; rule: 'double' | 'straight' | 'master'; onConfirm: (used: number, attempts: number) => void; onBust: () => void }) {
   const min = minDartsToFinish(rem, rule);
   const [used, setUsed] = useState(min);
+  const maxAtt = maxDoubleAttempts(rem, rule, used);
   const [att, setAtt] = useState(1);
+  const attempts = Math.min(att, maxAtt);
+  const usedOptions = [1, 2, 3].filter((n) => n >= min);
+  const attOptions = Array.from({ length: maxAtt }, (_, i) => i + 1);
   return (
     <div className="space-y-4">
-      <div>
-        <div className="mb-1 text-xs uppercase tracking-wide text-white/50">Darts used</div>
-        <div className="grid grid-cols-3 gap-2">
-          {[1, 2, 3].map((n) => <Button key={n} disabled={n < min} variant={used === n ? 'primary' : 'secondary'} className="py-3 font-display text-2xl" onClick={() => { setUsed(n); setAtt((a) => Math.min(a, n)); }}>{n}</Button>)}
+      {usedOptions.length > 1 ? (
+        <div>
+          <div className="mb-1 text-xs uppercase tracking-wide text-white/50">Darts used</div>
+          <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${usedOptions.length}, 1fr)` }}>
+            {usedOptions.map((n) => <Button key={n} variant={used === n ? 'primary' : 'secondary'} className="py-3 font-display text-2xl" onClick={() => setUsed(n)}>{n}</Button>)}
+          </div>
         </div>
-      </div>
-      {rule !== 'straight' && (
+      ) : <p className="text-sm text-white/50">{rem} needs all 3 darts.</p>}
+      {rule !== 'straight' && attOptions.length > 1 && (
         <div>
           <div className="mb-1 text-xs uppercase tracking-wide text-white/50">Darts at a double (incl. the winner)</div>
-          <div className="grid grid-cols-3 gap-2">
-            {[1, 2, 3].map((n) => <Button key={n} disabled={n > used} variant={att === n ? 'primary' : 'secondary'} className="py-3 font-display text-2xl" onClick={() => setAtt(n)}>{n}</Button>)}
+          <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${attOptions.length}, 1fr)` }}>
+            {attOptions.map((n) => <Button key={n} variant={attempts === n ? 'primary' : 'secondary'} className="py-3 font-display text-2xl" onClick={() => setAtt(n)}>{n}</Button>)}
           </div>
         </div>
       )}
-      <Button variant="primary" className="w-full py-4 font-display text-2xl" onClick={() => onConfirm(used, rule === 'straight' ? 1 : att)}>Game shot ✓</Button>
+      <Button variant="primary" className="w-full py-4 font-display text-2xl" onClick={() => onConfirm(used, rule === 'straight' ? 1 : Math.max(1, attempts))}>Game shot ✓</Button>
       <Button variant="danger" className="w-full" onClick={onBust}>No – it was a bust</Button>
     </div>
   );
 }
-
 
 // ------------------------------------------------------------------ history & correction
 function History({ s, m, st, canEdit = true }: { s: TournamentStore; m: Match; st: MatchState; canEdit?: boolean }) {
@@ -508,12 +513,12 @@ function EditVisit({ s, v, onDone }: { s: TournamentStore; v: Visit; onDone: () 
             className="w-full rounded-xl bg-board-800 py-3 text-center font-display text-5xl font-bold outline-none focus:ring-2 focus:ring-oche-500" />
           {t === before && !bust && (
             <div className="grid grid-cols-2 gap-3 text-sm">
-              <label>Darts used<select value={used} onChange={(e) => setUsed(+e.target.value)} className="mt-1 w-full rounded-lg bg-board-800 p-2">{[1, 2, 3].map((n) => <option key={n}>{n}</option>)}</select></label>
-              <label>Darts at double<select value={att} onChange={(e) => setAtt(+e.target.value)} className="mt-1 w-full rounded-lg bg-board-800 p-2">{[0, 1, 2, 3].map((n) => <option key={n}>{n}</option>)}</select></label>
+              <label>Darts used<select value={used} onChange={(e) => setUsed(+e.target.value)} className="mt-1 w-full rounded-lg bg-board-800 p-2">{[1, 2, 3].filter((n) => n >= minDartsToFinish(before, rule)).map((n) => <option key={n}>{n}</option>)}</select></label>
+              <label>Darts at double<select value={Math.min(att, maxDoubleAttempts(before, rule, used))} onChange={(e) => setAtt(+e.target.value)} className="mt-1 w-full rounded-lg bg-board-800 p-2">{Array.from({ length: maxDoubleAttempts(before, rule, used) }, (_, i) => i + 1).map((n) => <option key={n}>{n}</option>)}</select></label>
             </div>
           )}
-          {t !== before && rule !== 'straight' && (
-            <label className="block text-sm">Darts at a double<select value={att} onChange={(e) => setAtt(+e.target.value)} className="mt-1 w-full rounded-lg bg-board-800 p-2">{[0, 1, 2, 3].map((n) => <option key={n}>{n}</option>)}</select></label>
+          {t !== before && rule !== 'straight' && maxDoubleAttempts(before, rule) > 0 && (
+            <label className="block text-sm">Darts at a double<select value={Math.min(att, maxDoubleAttempts(before, rule))} onChange={(e) => setAtt(+e.target.value)} className="mt-1 w-full rounded-lg bg-board-800 p-2">{Array.from({ length: maxDoubleAttempts(before, rule) + 1 }, (_, i) => i).map((n) => <option key={n}>{n}</option>)}</select></label>
           )}
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={bust} onChange={(e) => setBust(e.target.checked)} /> It was a bust</label>
         </>

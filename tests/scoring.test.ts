@@ -106,3 +106,20 @@ describe('replayMatch', () => {
     expect(st.errors.length).toBe(1);
   });
 });
+
+describe('darts at a double', () => {
+  it('limits attempts to what is physically possible', async () => {
+    const { maxDoubleAttempts } = await import('../src/lib/scoring');
+    expect(maxDoubleAttempts(141, 'double', 3)).toBe(1); // T17 T18 D18: only the last dart
+    expect(maxDoubleAttempts(170, 'double', 3)).toBe(1);
+    expect(maxDoubleAttempts(100, 'double', 3)).toBe(2); // T20 then two at D20
+    expect(maxDoubleAttempts(100, 'double', 2)).toBe(1);
+    expect(maxDoubleAttempts(40, 'double', 3)).toBe(3);
+    expect(maxDoubleAttempts(40, 'double', 1)).toBe(1);
+    expect(maxDoubleAttempts(159, 'double', 3)).toBe(0); // no checkout
+  });
+  it('clamps impossible counts on total entry', () => {
+    expect(evalVisit(141, v(null, 141, { darts_used: 3, dbl_attempts: 3 }), 'double').dblAttempts).toBe(1);
+    expect(evalVisit(141, v(null, 100, { dbl_attempts: 3 }), 'double').dblAttempts).toBe(1);
+  });
+});
