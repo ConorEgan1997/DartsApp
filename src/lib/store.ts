@@ -4,7 +4,7 @@ import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { backend, keyOf, memberships, type Row, type Table } from './backend';
 import { evalVisit, type MatchState } from './scoring';
 import { stateFor } from './stats';
-import { blankMatch, buildGroupFixtures, buildKnockout, finalMatch, groupName, progressBracket, uid } from './tournament';
+import { blankMatch, buildGroupFixtures, buildKnockout, finalMatch, groupName, progressBracket, shuffleGroupFixtures, uid } from './tournament';
 import type { Dart, Match, Player, TournamentConfig, TournamentData, Visit } from './types';
 
 type Listener = () => void;
@@ -241,6 +241,13 @@ export class TournamentStore {
     await this.insert('matches', ko);
     this.progress();
     await this.update('tournaments', { id: this.id }, { status: 'knockout' });
+  }
+
+  /** Randomise unplayed group fixtures (order, round, who's listed first). Groups are untouched. */
+  shuffleFixtures() {
+    const patches = shuffleGroupFixtures(this.data!.matches, this.data!.groups);
+    for (const { id, patch } of patches) this.updateMatch(id, patch);
+    return patches.length;
   }
 
   async addFixture(groupId: string, p1: string, p2: string) {

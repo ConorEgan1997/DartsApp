@@ -293,3 +293,40 @@ export function generateCode(len = 6) {
   const bytes = crypto.getRandomValues(new Uint8Array(len));
   return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
 }
+
+/**
+ * Randomise the group-stage schedule without touching the groups.
+ * Only fixtures that haven't started are changed: their play order, which round they fall in
+ * and who is listed first. Every pairing is kept, and order numbers already used by started
+ * matches stay put. Returns patches to apply.
+ */
+export function shuffleGroupFixtures(matches: Match[], groups: Group[], random: () => number = Math.random): { id: string; patch: Partial<Match> }[] {
+  const shuffle = <T,>(a: T[]) => { const b = [...a]; for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; };
+  const open = matches.filter((m) => m.stage === 'group' && m.status === 'pending' && !m.bull_up_winner_id && !m.bull_up_skipped && m.player1_id && m.player2_id);
+  if (open.length < 2) return [];
+  const key = (a: string, b: string) => [a, b].sort().join('|');
+  const rounds: { m: Match; round: number }[][] = [];
+  for (const g of [...groups].sort((a, b) => a.position - b.position)) {
+    const ms = open.filter((m) => m.group_id === g.id);
+    if (!ms.length) continue;
+    const players = shuffle([...new Set(ms.flatMap((m) => [m.player1_id!, m.player2_id!]))]);
+    const roundOf = new Map<string, number>();
+    roundRobin(players).forEach((r, i) => r.forEach(([a, b]) => roundOf.set(key(a, b), i)));
+    const extra = 1000; // duplicate / manually added pairings go after a full cycle
+    const used = new Set<string>();
+    const placed = shuffle(ms).map((m) => {
+      const k = key(m.player1_id!, m.player2_id!);
+      const r = roundOf.has(k) && !used.has(k) ? roundOf.get(k)! : extra + Math.floor(random() * 100);
+      used.add(k);
+      return { m, round: r };
+    });
+    placed.forEach((x) => { (rounds[x.round] ??= []).push(x); });
+  }
+  // interleave groups round by round (keeps boards busy and gives players a rest)
+  const sequence = rounds.filter(Boolean).flatMap((r) => shuffle(r)).map((x) => x.m);
+  const slots = open.map((m) => m.order_no).sort((a, b) => a - b);
+  return sequence.map((m, i) => {
+    const swap = random() < 0.5;
+    return { id: m.id, patch: { order_no: slots[i], player1_id: swap ? m.player2_id : m.player1_id, player2_id: swap ? m.player1_id : m.player2_id } };
+  });
+}

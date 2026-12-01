@@ -62,6 +62,14 @@ export default function MatchesPage({ s }: { s: TournamentStore }) {
   const [edit, setEdit] = useState<Match | null>(null);
   const [adding, setAdding] = useState(false);
   const boards = [...new Set(d.matches.map((m) => m.board).filter(Boolean))] as string[];
+  const confirm = useConfirm();
+  const openFixtures = d.matches.filter((m) => m.stage === 'group' && m.status === 'pending' && !m.bull_up_winner_id && !m.bull_up_skipped).length;
+  const shuffle = async () => {
+    if (!(await confirm({ title: 'Shuffle fixtures?', body: `Randomly re-orders the ${openFixtures} group fixtures that haven't started. Groups stay the same, everyone still plays everyone in their group once, and matches already played or in progress don't move.`, confirm: 'Shuffle' }))) return;
+    const n = s.shuffleFixtures();
+    toastOk(`Shuffled ${n} fixtures`);
+    setFilter('todo');
+  };
   const ms = d.matches
     .filter((m) => m.player1_id && m.player2_id)
     .filter((m) => filter === 'all' || (filter === 'todo' ? m.status !== 'complete' : filter === 'live' ? m.status === 'live' : m.status === 'complete'))
@@ -80,6 +88,7 @@ export default function MatchesPage({ s }: { s: TournamentStore }) {
             </Select>
           )}
           {isAdmin && d.tournament.status === 'groups' && <Button onClick={() => setAdding(true)}>+ Fixture</Button>}
+          {isAdmin && d.tournament.status === 'groups' && openFixtures > 1 && <Button onClick={shuffle} aria-label="Shuffle fixtures">🔀 Shuffle</Button>}
         </div>
       </div>
       {ms.length === 0 ? <Empty>No matches here.</Empty> : (
