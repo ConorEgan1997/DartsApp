@@ -1,6 +1,6 @@
 # League format – plan
 
-Status: **plan only, not built yet.** Open questions for Conor are at the bottom.
+Status: **plan only, not built yet.** Every rule below is a **season setting** (with the default shown), not a fixed choice.
 
 ## What it's for
 
@@ -71,25 +71,57 @@ best leg, rating, and the trend over the last 3 nights.
 
 | Reused as-is | New |
 |---|---|
-| Scoring engine, bull-up, markers, offline saving | `seasons`, `season_players`, `nights` tables (one SQL script) |
+| Scoring engine, bull-up, markers, offline saving | `seasons`, `season_players`, `nights`, `board_devices` tables (one SQL script) |
 | Board caller, TV mode, command centre | Check-in screen and QR |
 | Stats, ratings, head-to-head, summary card | Balanced group maker (by rating, avoids repeats) |
 | Group tables | Season table, best-N or average rules, void/awarded matches |
 
-## Build phases
+## Season settings (all configurable)
 
-1. **Seasons and nights**: create a season, register players, start a night (a linked tournament),
-   season table with best-N rule. *(Biggest step.)*
-2. **Check-in and balanced groups**: check-in screen and QR, one-tap group maker, late arrivals.
-3. **Night finale and bonuses**, void/awarded matches for early leavers.
-4. **Season extras**: season stats page, records, TV slides for the season table.
+| Setting | Options | Default |
+|---|---|---|
+| Night format | Groups only · Groups + finale knockout · One big round-robin pool | Groups + finale |
+| Group size | 3–8 players | 4–5 (auto from attendance) |
+| Group making | Balanced by rating · By season table position · Random · Manual | Balanced by rating |
+| Avoid repeat opponents | Off · Last night · Last N nights | Last night |
+| Finale | Off · Top 1 or 2 per group · Top N overall | Top 2 per group |
+| Match length | Best of 1–11 legs, separately for groups and each finale round | Bo3 groups, Bo5 finale |
+| Starting score / finish rule | 301/501/701/custom · double / master / straight out | 501 double out |
+| Season points | Win, leg, attendance, group-winner and finale bonuses (each a number) | 2 / 0.1 / 1 / 2 / 5·3·1 |
+| Absences | Best N of M nights · Average per night attended (min nights to qualify) · All nights count | Best N (N = 75% of nights) |
+| Early leavers | Void remaining matches · Award them to the opponents · Admin decides each time | Void |
+| Late arrivals | Join smallest group · Join a new group if enough · Not allowed after start | Join smallest group |
+| Divisions | One table · 2–4 divisions with promotion/relegation (N up/down per season or per month) | One table |
+| Handicaps | Off · Fixed per player · Automatic from rating | Off |
+| Handicap matches in stats | Excluded (as now) · Included | Excluded |
+| Board caller | Auto-call on/off · marker rule (loser / winner / anyone free / none / **board device**) | On · board device if set up |
 
-## Questions to settle before building
+## Board iPads (one device per board)
 
-1. Roughly how many players and boards on a typical night?
-2. **Best N nights**, or **average per night**? If best N, what N out of how many nights?
-3. Do you want a **night finale** knockout, or just groups?
-4. Match length on league nights (e.g. best of 3 or 5)?
-5. Early leavers: **void** their remaining matches, or **award** them to the opponents?
-6. One league table for everyone, or **divisions** (Premier / Division 1) with promotion?
-7. Handicaps on league nights, or never?
+On league nights, each board can have its **own iPad (or any tablet/phone) that stays at the board**, and
+all scoring happens there. This works for ordinary tournaments too, so it can be built first.
+
+- **Pair once**: admin opens *Board devices* in the command centre, picks "Board 3", and the iPad scans
+  a QR code (or opens a link). It's now *the Board 3 scorer*. No codes or names to type on the night.
+- **Kiosk screen**: the iPad shows only its board. *Waiting for next match* → *Now: Andy v Dixie* (with
+  the called marker's name) → bull-up → scoring → result → back to waiting. Nobody can wander off into
+  other screens by accident; an admin PIN unlocks it.
+- **It owns its board's matches**: the one-marker lock automatically belongs to the board's iPad, so
+  phones can watch but can't score that board. If the iPad dies, the admin re-pairs a spare in seconds,
+  and the match carries on from the last saved visit.
+- **Called marker = the person at the iPad**: the board caller still says who should mark ("Lawlor
+  marks Board 3"), shown big on the iPad. Their stats and "loser marks next" rotation work as now.
+- **Stays awake and connected**: keeps the screen on, keeps its claim alive, and uses the offline
+  outbox, so a Wi-Fi drop at one board never loses a score.
+- **Command centre**: shows each iPad's status (online, battery if the browser reports it, last seen),
+  with one-tap re-pair or "move this iPad to Board 5".
+- **iPad tip**: add it to the Home Screen and use *Guided Access* (Settings → Accessibility) to lock the
+  iPad to the app.
+
+## Build order
+
+0. **Board iPads** (useful for every tournament, so first).
+1. Seasons and nights, season settings, season table.
+2. Check-in and balanced groups, late arrivals and early leavers.
+3. Night finale and bonuses, divisions.
+4. Season extras: season stats page, records, TV slides for the season table, automatic handicaps.
