@@ -377,7 +377,7 @@ export class TournamentStore {
     const m = this.match(v.match_id)!;
     const st = this.state(m);
     const leg = st.legs.find((l) => l.legNo === v.leg_no);
-    return leg?.visits.find((x) => x.visit.id === v.id)?.before ?? this.cfg.startScore;
+    return leg?.visits.find((x) => x.visit.id === v.id)?.before ?? this.startFor(v.player_id);
   }
 
   resetMatch(matchId: string) {

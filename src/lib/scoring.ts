@@ -168,7 +168,8 @@ export interface MatchState {
   errors: string[];
 }
 
-export function replayMatch(match: Match, legRows: LegRow[], visits: Visit[], startScore: number, rule: OutRule, opts: { alternateStart: boolean; decidingLegBullUp: boolean }): MatchState {
+/** `startScore` may be a number, or a function giving each player's own start (handicaps). */
+export function replayMatch(match: Match, legRows: LegRow[], visits: Visit[], startScore: number | ((pid: string) => number), rule: OutRule, opts: { alternateStart: boolean; decidingLegBullUp: boolean }): MatchState {
   const p1 = match.player1_id!, p2 = match.player2_id!;
   const legsToWin = Math.ceil(match.best_of / 2);
   const firstStarter = match.bull_up_winner_id ?? (match.bull_up_skipped ? p1 : null);
@@ -198,7 +199,8 @@ export function replayMatch(match: Match, legRows: LegRow[], visits: Visit[], st
       starter = legVisits[0].player_id;
     } else starter = opts.alternateStart ? (legNo % 2 === 1 ? firstStarter : other(firstStarter)) : firstStarter;
 
-    const leg: LegState = { legNo, starter, visits: [], winner: null, remaining: { [p1]: startScore, [p2]: startScore } };
+    const start = (pid: string) => (typeof startScore === 'function' ? startScore(pid) : startScore);
+    const leg: LegState = { legNo, starter, visits: [], winner: null, remaining: { [p1]: start(p1), [p2]: start(p2) } };
     const count: Record<string, number> = { [p1]: 0, [p2]: 0 };
     let expected = starter;
     for (const v of legVisits) {

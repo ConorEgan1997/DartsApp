@@ -5,6 +5,7 @@ import type { TournamentStore } from '../lib/store';
 import { distribute, groupLetter, roundRobin } from '../lib/tournament';
 import type { Player } from '../lib/types';
 import { Button, Card, Input, Modal, Pill, Segmented, SectionTitle, Stepper, cx, toastErr, useConfirm } from '../components/ui';
+import { HandicapsEditor } from '../components/Handicaps';
 
 export default function SetupPage({ s }: { s: TournamentStore }) {
   const d = s.data!;
@@ -75,6 +76,8 @@ export default function SetupPage({ s }: { s: TournamentStore }) {
           ))}
         </div>
       </Card>
+
+      {d.entrants.length > 1 && <div className="mt-2"><HandicapsEditor s={s} /></div>}
 
       <SectionTitle right={<div className="flex items-center gap-2 text-sm text-white/50">Groups <Stepper value={groups.length} min={1} max={16} onChange={(n) => s.setGroupCount(n)} /></div>}>2 · Groups</SectionTitle>
       <Segmented value={method} onChange={setMethod} options={[{ value: 'manual', label: 'Assign manually' }, { value: 'seeded', label: 'Seeding + serpentine' }]} />

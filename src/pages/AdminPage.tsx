@@ -7,6 +7,7 @@ import { roundLabel } from '../lib/tournament';
 import type { Player, TournamentConfig } from '../lib/types';
 import ConfigEditor, { LengthsEditor } from '../components/ConfigEditor';
 import { BoardsEditor } from '../components/Boards';
+import { HandicapsEditor } from '../components/Handicaps';
 import { Button, Card, Field, Input, SectionTitle, toastOk, useConfirm } from '../components/ui';
 import { downloadFile } from './StatsPage';
 import { RenameModal } from './SetupPage';
@@ -77,6 +78,8 @@ export default function AdminPage({ s }: { s: TournamentStore }) {
         {started ? <LengthsEditor cfg={cfg} onChange={changeConfig} knockoutRounds={koRounds.length ? koRounds : undefined} /> : <ConfigEditor cfg={cfg} onChange={changeConfig} />}
         {started && <p className="mt-2 text-xs text-white/40">Changes apply to matches not yet started. Scoring rules are locked once the tournament starts.</p>}
       </Card>
+
+      {started && cfg.handicaps && <><SectionTitle>Handicaps</SectionTitle><HandicapsEditor s={s} /></>}
 
       <SectionTitle>Players</SectionTitle>
       <Card className="flex flex-wrap gap-1.5 p-4">

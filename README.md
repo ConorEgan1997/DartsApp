@@ -24,6 +24,11 @@ automatic league tables, brackets and player statistics.
 - **Statistics** calculated only from darts entered: 3-dart average, first-9 average, highest checkout, checkout %, 180s / 140+ / 100+ / 80+, highest visit, most consecutive 180s, best leg, legs and match win %, highest match average, points and darts. Leaderboards per tournament, CSV/JSON export, and **player profiles** with career stats and achievements across tournaments.
 - **Works through Wi-Fi drops**: every score is saved on the phone first and sent in order; if the connection drops, scoring carries on, an *Offline · N waiting* badge shows, and everything sends automatically when it's back – even if the app was closed in between.
 - **TV mode** (`📺` on the Overview): a big-screen view for a pub TV or laptop that cycles through live scores, group tables, the bracket, leaders and upcoming matches, with the join code on screen.
+- **Board caller**: set how many boards you have; when a board frees up the next fixture is called to it automatically (players who just finished get a rest), the TV shows *Now calling*, and each player's phone shows *You're up on Board 2*.
+- **Ratings, win chances and the Order of Merit**: Elo-style ratings from every result, win chances on the bull-up screen and TV, and a season points table across tournaments (Rankings page).
+- **Match graph** of each leg (score left vs darts thrown) and a **shareable summary card** image for the group chat.
+- **Handicaps**: give players their own starting score (e.g. 401 v 501); locked once the tournament starts.
+- **One-step TV link** (`…/#/tv/CODE`) and scan-to-join QR codes on the TV and in the invite sheet.
 - **Head-to-head records** on every player profile (wins, legs, both averages, last result).
 - **Live dashboard**: overview, group tables with qualification, bracket, results and leaderboards update in real time on every phone.
 
@@ -33,7 +38,7 @@ The app works straight away in **device-only mode** (data saved in that browser)
 To share codes between phones, connect a free Supabase project:
 
 1. Create a project at [supabase.com](https://supabase.com) (free tier).
-2. **SQL Editor** → paste and run [`supabase/migrations/001_init.sql`](supabase/migrations/001_init.sql), then [`002_single_marker.sql`](supabase/migrations/002_single_marker.sql), then [`003_grants.sql`](supabase/migrations/003_grants.sql) (newer Supabase projects need it).
+2. **SQL Editor** → paste and run [`supabase/migrations/001_init.sql`](supabase/migrations/001_init.sql), then [`002_single_marker.sql`](supabase/migrations/002_single_marker.sql), then [`003_grants.sql`](supabase/migrations/003_grants.sql) (newer Supabase projects need it), then [`004_results_feed.sql`](supabase/migrations/004_results_feed.sql) (rankings).
 3. **Authentication → Sign In / Providers** → enable **Anonymous sign-ins**.
 4. **Project Settings → API**: copy the Project URL and the `anon` public key.
 5. Put the URL and publishable key in [`src/config.ts`](src/config.ts) (or set repo secrets

@@ -22,5 +22,9 @@ const { error: rpcErr } = await sb.rpc('join_tournament', { p_code: 'ZZZZZZ' });
 if (!rpcErr || !/No tournament/i.test(rpcErr.message)) fail(`join check unexpected: ${rpcErr?.message ?? 'no error'}`);
 console.log('✓ tournament-code check works');
 
+const { error: feedErr } = await sb.rpc('results_feed');
+if (feedErr) console.log('⚠️  rankings not set up yet (run setup part 5 / 004_results_feed.sql):', feedErr.message);
+else console.log('✓ rankings feed');
+
 await sb.auth.signOut();
 console.log('Supabase is awake and healthy:', new Date().toISOString());

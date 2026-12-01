@@ -27,7 +27,8 @@ export interface MatchInput { match: Match; tournament: Pick<Tournament, 'config
 
 export function stateFor(match: Match, t: Pick<Tournament, 'config'>, legs: LegRow[], visits: Visit[]): MatchState {
   const c = t.config;
-  return replayMatch(match, legs, visits, c.startScore, c.outRule, { alternateStart: c.alternateStart, decidingLegBullUp: c.decidingLegBullUp });
+  const start = c.handicaps && Object.keys(c.handicaps).length ? (pid: string) => c.handicaps![pid] ?? c.startScore : c.startScore;
+  return replayMatch(match, legs, visits, start, c.outRule, { alternateStart: c.alternateStart, decidingLegBullUp: c.decidingLegBullUp });
 }
 
 /** Per-match per-player numbers (used for match averages and the scoreboard). */

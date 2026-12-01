@@ -123,3 +123,21 @@ describe('darts at a double', () => {
     expect(evalVisit(141, v(null, 100, { dbl_attempts: 3 }), 'double').dblAttempts).toBe(1);
   });
 });
+
+describe('handicaps', () => {
+  it('each player starts from their own score and checks out from it', async () => {
+    const { stateFor } = await import('../src/lib/stats');
+    const { defaultConfig } = await import('../src/lib/tournament');
+    const cfg = { ...defaultConfig(), handicaps: { b: 301 } };
+    const m: Match = { ...blankMatch({ tournament_id: 't', stage: 'group', round: 'G', best_of: 1, player1_id: 'a', player2_id: 'b' } as Match), id: 'm', bull_up_winner_id: 'a' };
+    let seq = 0;
+    const tv = (p: string, total: number, extra: Partial<Visit> = {}): Visit => ({ id: 'h' + seq, match_id: 'm', tournament_id: 't', leg_no: 1, seq: seq++, player_id: p, darts: null, total, darts_used: 3, dbl_attempts: 0, ...extra });
+    let st = stateFor(m, { config: cfg }, [], []);
+    expect(st.currentLeg!.remaining).toEqual({ a: 501, b: 301 });
+    const vs = [tv('a', 180), tv('b', 180), tv('a', 60), tv('b', 121, { darts_used: 3, dbl_attempts: 1 })];
+    st = stateFor(m, { config: cfg }, [], vs);
+    expect(st.complete).toBe(true);
+    expect(st.winner).toBe('b');            // 301 = 180 + 121
+    expect(st.errors).toEqual([]);
+  });
+});

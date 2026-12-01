@@ -25,10 +25,10 @@ export async function drawSummary(sum: NightSummary, name: (id: string) => strin
   g.fillStyle = 'rgba(255,255,255,0.55)'; g.font = body(28); g.fillText(sum.date, 160, 152);
   // champion
   g.textAlign = 'center';
-  g.font = body(30, 700); g.fillStyle = '#4ade80'; g.fillText('C H A M P I O N', W / 2, 355);
-  g.font = '110px serif'; g.fillText('🏆', W / 2, 315);
+  g.font = body(30, 700); g.fillStyle = '#4ade80'; g.fillText('C H A M P I O N', W / 2, 362);
+  g.font = '100px serif'; g.fillText('🏆', W / 2, 290);
   g.fillStyle = '#fff'; g.font = display(140); g.fillText(fit(g, sum.champion ? name(sum.champion) : 'In progress', 960), W / 2, 490);
-  if (sum.runnerUp) { g.fillStyle = 'rgba(255,255,255,0.6)'; g.font = body(34); g.fillText(`beat ${name(sum.runnerUp)} ${sum.finalScore} in the final`, W / 2, 545); }
+  if (sum.runnerUp) { g.fillStyle = 'rgba(255,255,255,0.6)'; g.font = body(34); g.fillText(`beat ${name(sum.runnerUp)} ${sum.finalScore} in the final`, W / 2, 562); }
   // totals strip
   const totals: [string, string][] = [['matches', String(sum.matches)], ['legs', String(sum.legs)], ['darts', sum.darts.toLocaleString()], ['180s', String(sum.n180)]];
   totals.forEach(([k, v], i) => {

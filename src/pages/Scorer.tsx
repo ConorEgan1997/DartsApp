@@ -189,6 +189,9 @@ function BullUp({ s, m, back, deciding, legNo }: { s: TournamentStore; m: Match;
         <div className="mb-2 text-xs uppercase tracking-[0.35em] text-oche-400">{deciding ? `Deciding leg ${legNo}` : 'Match'}</div>
         <div className="font-display text-4xl font-bold leading-tight">{s.name(m.player1_id)} <span className="text-white/30">vs</span> {s.name(m.player2_id)}</div>
         {deciding && <div className="mt-1 font-display text-2xl text-white/60">{m.p1_legs} – {m.p2_legs}</div>}
+        {s.startFor(m.player1_id!) !== s.startFor(m.player2_id!) && (
+          <div className="mt-2 rounded-full bg-amber-400/15 px-3 py-1 text-sm text-amber-200">Handicap: {s.name(m.player1_id)} starts {s.startFor(m.player1_id!)} · {s.name(m.player2_id)} starts {s.startFor(m.player2_id!)}</div>
+        )}
         {!deciding && <div className="mt-5 w-full max-w-md"><WinChance ratings={ratings} p1={m.player1_id!} p2={m.player2_id!} name={s.name} /></div>}
         <div className="my-10 flex h-28 w-28 items-center justify-center rounded-full border-4 border-flight-500 bg-board-900">
           <div className="h-10 w-10 rounded-full border-4 border-oche-500 bg-flight-500" />
