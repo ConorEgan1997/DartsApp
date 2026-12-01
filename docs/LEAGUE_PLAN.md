@@ -76,6 +76,67 @@ best leg, rating, and the trend over the last 3 nights.
 | Stats, ratings, head-to-head, summary card | Balanced group maker (by rating, avoids repeats) |
 | Group tables | Season table, best-N or average rules, void/awarded matches |
 
+## Attendance
+
+Every registered player has a status for each night. The admin (or the player, from their phone) can
+change it at any time, before or during the night:
+
+| Status | Meaning for the schedule |
+|---|---|
+| **Expected** | Said they're coming; not here yet. Fixtures are planned but not called. |
+| **Here** (checked in) | Available to play and mark. |
+| **Arriving late** (with an ETA, e.g. 21:00) | Fixtures planned for after the ETA; never called before they check in. |
+| **On a break** ("back in 10") | Temporarily skipped for playing and marking; their next match waits. |
+| **Left early** (from a time) | Remaining matches handled by the early-leaver setting (void / awarded / re-paired). |
+| **No-show** | Removed from tonight's schedule; their opponents get new opponents (see below). |
+| **Not attending** | Told us in advance; never scheduled. Counts for absences per the season setting. |
+
+Statuses show on the command centre, the TV check-in slide and each player's phone.
+
+## Matches and marks per player
+
+- **Matches per night**: a season default (e.g. 4) with an optional **per-player override**
+  (e.g. someone who must leave early plays 2).
+- **Marks per night**: a season default (e.g. "equal to matches played", or a fixed number) and a
+  **maximum**, also overridable per player. "Loser marks next" still applies, but only while the
+  loser is under their mark target – otherwise the caller asks whoever is furthest *below* their target.
+- The command centre shows each player as e.g. **Matches 3/4 · Marks 2/3**, with anyone falling behind
+  highlighted.
+
+## The night scheduler
+
+Instead of a fixed round-robin, a league night gets a **schedule built from who's actually there**.
+
+**1. Plan** (when check-in closes, or "Build schedule" at any time):
+- pairs players so everyone gets **exactly their match target**, within their group/pool;
+- avoids repeat opponents tonight and (per setting) from recent nights; balances strong v weak by rating;
+- lays the matches out in **waves the size of the number of boards**, so nobody plays twice in a row
+  while others are waiting, and each player gets roughly even gaps between matches;
+- plans each match's **marker** so marks are spread to targets and nobody marks right before they play;
+- puts late arrivals' matches after their ETA;
+- gives an **estimated finish time** (boards × typical match length), and warns if the night won't fit
+  ("Finishes ~23:40 – over your 23:00 close; drop to 3 matches each?").
+
+**2. Run** (every time a board frees up) – the caller picks the best available match, not just the next
+one on the list, scoring each candidate on:
+- both players are **here** and not playing, called, marking or on a break;
+- **fairness**: players furthest behind their match target, and who've waited longest, go first;
+- **rest**: a minimum gap after finishing (setting, e.g. 5 minutes) unless nobody else is available;
+- **keeping the plan**: prefer the planned wave order so the night stays predictable;
+- the **marker**: someone here, free, under their mark target, and not due to play next.
+
+**3. Repair** (automatically, when something changes):
+- **No-show / left early**: their unplayed matches are removed, and their opponents are re-paired with
+  each other (or with other players under target) so everyone still gets their match count – or void /
+  awarded, per the season setting.
+- **Late arrival checks in**: their planned matches are slotted into upcoming waves.
+- **On a break**: their next match slides back; something else is called instead.
+- Every change is shown in the command centre before it's applied ("Andy is a no-show: Dixie and Gary
+  now play each other at #14 – OK?"), and the admin can always override any call.
+
+**Command centre additions**: attendance panel (tap to check in / late / break / left / no-show),
+per-player *matches x/y · marks x/y*, the projected timeline per board, and the estimated finish.
+
 ## Season settings (all configurable)
 
 | Setting | Options | Default |
@@ -95,6 +156,12 @@ best leg, rating, and the trend over the last 3 nights.
 | Handicaps | Off · Fixed per player · Automatic from rating | Off |
 | Handicap matches in stats | Excluded (as now) · Included | Excluded |
 | Board caller | Auto-call on/off · marker rule (loser / winner / anyone free / none / **board device**) | On · board device if set up |
+| Matches per player per night | Number, per-player override | 4 |
+| Marks per player per night | Equal to matches played · fixed number · max, per-player override | Equal to matches, max +1 |
+| Minimum rest between matches | Minutes | 5 |
+| Repeat opponents tonight | Never · allowed if needed | Never |
+| Close time / estimated finish warning | Time | Off |
+| No-show handling | Re-pair opponents · void · award | Re-pair |
 
 ## Board iPads (one device per board)
 
@@ -122,6 +189,6 @@ all scoring happens there. This works for ordinary tournaments too, so it can be
 
 0. **Board iPads** (useful for every tournament, so first).
 1. Seasons and nights, season settings, season table.
-2. Check-in and balanced groups, late arrivals and early leavers.
+2. Attendance statuses, check-in, matches/marks targets and the night scheduler (plan, run, repair).
 3. Night finale and bonuses, divisions.
 4. Season extras: season stats page, records, TV slides for the season table, automatic handicaps.
