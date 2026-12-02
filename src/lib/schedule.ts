@@ -202,7 +202,7 @@ export function planNight(d: TournamentData, now = Date.now(), whatIf: PlanWhatI
   let pending = jobs.filter((x) => !x.fixed);
   const groupJobs = jobs.filter((x) => x.stage === 'group').map((x) => x.id);
   const leaveRank = (j: Job) => Math.min(j.p1 ? leave.get(j.p1) ?? Infinity : Infinity, j.p2 ? leave.get(j.p2) ?? Infinity : Infinity);
-  const ready = (j: Job, t: number): number | null => {
+  const ready = (j: Job, t: number, withRest = true): number | null => {
     if (j.deps.some((x) => !end.has(x))) return null;
     let r = t;
     for (const x of j.deps) r = Math.max(r, end.get(x)! + (j.ri === 0 ? 0 : MIN));
@@ -210,11 +210,12 @@ export function planNight(d: TournamentData, now = Date.now(), whatIf: PlanWhatI
       if (groupJobs.some((x) => !end.has(x))) return null;
       r = Math.max(r, Math.max(t0, ...groupJobs.map((x) => end.get(x)!)) + 5 * MIN); // a few minutes to draw the knockout
     }
-    for (const p of [j.p1, j.p2]) if (p) r = Math.max(r, playerFree.get(p) ?? 0, arrive.get(p) ?? 0);
+    for (const p of [j.p1, j.p2]) if (p) r = Math.max(r, withRest ? playerFree.get(p) ?? 0 : lastEnd.get(p) ?? 0, arrive.get(p) ?? 0);
     return r;
   };
   // How the next match is chosen when a board frees up:
-  //  1. only matches whose players are here (arrived), free and rested can start; the board takes the earliest such start
+  //  1. only matches whose players are here (arrived) and free can start; the rest time is kept unless keeping it
+  //     would leave the board standing empty – then a match can follow on straight away (back-to-back is fine)
   //  2. attendance first: players who have to leave early go before everyone else
   //  3. then the group schedule (fixture order)…
   //  4. …except a match where someone would play again straight away is passed over for the next one in the
@@ -231,6 +232,12 @@ export function planNight(d: TournamentData, now = Date.now(), whatIf: PlanWhatI
     const ready_: { j: Job; r: number }[] = [];
     for (const j of pending) { const r = ready(j, t); if (r !== null) { ready_.push({ j, r }); rmin = Math.min(rmin, r); } }
     if (!ready_.length) break;
+    if (rmin > t) {
+      // nothing rested is ready when the board frees up: rather than leave it empty, allow a quick turnaround
+      const quick = pending.map((j) => ({ j, r: ready(j, t, false) })).filter((x): x is { j: Job; r: number } => x.r !== null);
+      const qmin = Math.min(...quick.map((x) => x.r));
+      if (qmin < rmin) { ready_.length = 0; ready_.push(...quick); rmin = qmin; }
+    }
     const now_ = ready_.filter((x) => x.r === rmin).sort((a, b) => priority(a.j, b.j));
     const best = now_.find((x) => restedFor(x.j, rmin) >= spacing)
       ?? [...now_].sort((a, b) => restedFor(b.j, rmin) - restedFor(a.j, rmin) || priority(a.j, b.j))[0];

@@ -29,7 +29,12 @@ describe('night plan', () => {
     }
     for (const pid of P) {
       const mine = p.items.filter((i) => i.p1 === pid || i.p2 === pid).sort((x, y) => x.start - y.start);
-      for (let i = 1; i < mine.length; i++) expect(mine[i].start - mine[i - 1].end).toBeGreaterThanOrEqual(5 * 60_000); // rest
+      for (let i = 1; i < mine.length; i++) expect(mine[i].start).toBeGreaterThanOrEqual(mine[i - 1].end); // never two at once
+    }
+    // the rest time never leaves a board empty while a match could be played: group games run without gaps
+    for (const b of ['1', '2']) {
+      const g = p.items.filter((i) => i.board === b && i.stage === 'group').sort((x, y) => x.start - y.start);
+      for (let i = 1; i < g.length; i++) expect(g[i].start).toBe(g[i - 1].end);
     }
     const ko = p.items.filter((i) => i.stage === 'ko');
     expect(Math.min(...ko.map((i) => i.start))).toBeGreaterThanOrEqual(p.groupsEnd!);
