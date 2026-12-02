@@ -10,7 +10,7 @@ const { SUPABASE_URL: url, SUPABASE_SECRET_KEY: secret } = process.env;
 if (!file || !url || !secret) { console.error('usage: SUPABASE_URL=… SUPABASE_SECRET_KEY=… node scripts/restore.mjs backup.json'); process.exit(1); }
 const sb = createClient(url, secret, { auth: { persistSession: false } });
 const backup = JSON.parse(fs.readFileSync(file, 'utf8'));
-const conflict = { tournament_secrets: 'tournament_id', members: 'tournament_id,user_id', tournament_players: 'tournament_id,player_id' };
+const conflict = { tournament_secrets: 'tournament_id', members: 'tournament_id,user_id', tournament_players: 'tournament_id,player_id', match_stats: 'match_id,player_id' };
 for (const [t, rows] of Object.entries(backup.tables)) {
   for (let i = 0; i < rows.length; i += 500) {
     const { error } = await sb.from(t).upsert(rows.slice(i, i + 500), { onConflict: conflict[t] ?? 'id' });

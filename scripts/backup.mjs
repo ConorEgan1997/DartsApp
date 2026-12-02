@@ -10,7 +10,7 @@ if (!secret) { console.log('SUPABASE_SECRET_KEY not set – skipping backup'); p
 const sb = createClient(url, secret, { auth: { persistSession: false } });
 
 // parent tables first, so a restore can insert in this order
-export const TABLES = ['players', 'tournaments', 'tournament_secrets', 'members', 'groups', 'tournament_players', 'matches', 'legs', 'visits'];
+export const TABLES = ['players', 'tournaments', 'tournament_secrets', 'members', 'groups', 'tournament_players', 'matches', 'legs', 'visits', 'match_stats'];
 const out = { created_at: new Date().toISOString(), source: url, tables: {} };
 for (const t of TABLES) {
   const rows = [];
