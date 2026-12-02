@@ -3,9 +3,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { TournamentStore } from '../lib/store';
-import { DEFAULT_LEG_MINS, DEFAULT_REST_MINS, modelFor, planNight, suggestions, type Plan, type PlanItem } from '../lib/schedule';
+import { attendanceSig, DEFAULT_LEG_MINS, DEFAULT_REST_MINS, groupOptions, modelFor, planNight, regroupBlocked, suggestions, type GroupOption, type Plan, type PlanItem } from '../lib/schedule';
 import { roundLabel } from '../lib/tournament';
-import { Button, Card, Field, Input, Pill, SectionTitle, cx, toastErr, toastOk, useConfirm } from '../components/ui';
+import { Button, Card, Field, Input, Modal, Pill, SectionTitle, cx, toastErr, toastOk, useConfirm } from '../components/ui';
 
 /** 'today', 'tomorrow' or e.g. 'Sat 5 Dec' */
 function dayLabel(t: number) {
@@ -52,6 +52,7 @@ export default function NightPlan({ s }: { s: TournamentStore }) {
       <HowItWorks s={s} plan={plan} />
       <Players s={s} plan={plan} />
       <Timeline s={s} plan={plan} started={started} />
+      <ArrivalGroups s={s} plan={plan} model={model} now={now} />
     </div>
   );
 }
@@ -152,9 +153,12 @@ function Timeline({ s, plan, started }: { s: TournamentStore; plan: Plan; starte
   const [view, setView] = useState<'time' | 'board'>('time');
   const groupIds = plan.items.filter((i) => i.stage === 'group' && i.status === 'planned' && !i.virtual).map((i) => i.id);
   const confirm = useConfirm();
+  const sig = attendanceSig(s.cfg.schedule);
+  const stale = started && groupIds.length > 1 && (s.cfg.schedule?.replanSig ?? attendanceSig(undefined)) !== sig;
   const useOrder = async () => {
-    if (!(await confirm({ title: 'Use this order?', body: 'Group fixtures that haven’t been called are re-numbered to match the plan, so the board caller follows it. Nothing else changes.', confirm: 'Use plan order' }))) return;
+    if (!(await confirm({ title: 'Replan the fixture order?', body: 'Group fixtures that haven’t been called are re-numbered to match the plan (around arrivals and early leavers), so the board caller follows it. Groups, results and called matches don’t change.', confirm: 'Replan fixtures' }))) return;
     const n = s.applyPlanOrder(groupIds);
+    await s.setSchedule({ replanSig: sig });
     toastOk(`${n} fixtures re-ordered`);
   };
   const row = (i: PlanItem) => (
@@ -172,7 +176,13 @@ function Timeline({ s, plan, started }: { s: TournamentStore; plan: Plan; starte
           {(['time', 'board'] as const).map((v) => <button key={v} onClick={() => setView(v)} className={cx('rounded-full px-2.5 py-0.5 text-xs', view === v ? 'bg-oche-500 font-semibold text-board-950' : 'bg-board-700 text-white/60')}>{v === 'time' ? 'By time' : 'By board'}</button>)}
         </div>
       }>Planned flow</SectionTitle>
-      {started && groupIds.length > 1 && <Button className="w-full sm:w-auto" onClick={useOrder}>Use this order for the board caller</Button>}
+      {stale && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-400/30 bg-amber-400/5 px-3 py-2 text-sm text-amber-200" data-testid="replan-banner">
+          <span className="flex-1">Arrival or leave times have changed since the fixture order was last planned.</span>
+          <Button className="px-3 py-1.5 text-xs" onClick={useOrder}>Replan fixtures</Button>
+        </div>
+      )}
+      {started && groupIds.length > 1 && !stale && <Button className="w-full sm:w-auto" onClick={useOrder}>Replan fixture order</Button>}
       {plan.items.length === 0 ? <Card className="p-4 text-white/50">Put players into groups to see the plan.</Card>
         : view === 'time' ? <Card className="divide-y divide-white/5 p-0">{plan.items.map(row)}</Card>
         : (
@@ -260,5 +270,80 @@ function ResetPlan({ s }: { s: TournamentStore }) {
       if (!(await confirm({ title: 'Reset the plan?', body: 'Clears the start and finish times, every arrival and leave time, and who is here / gone home – everyone becomes available again. Learning settings, results and the fixture order are kept.', confirm: 'Reset plan', danger: true }))) return;
       await s.resetSchedule(); toastOk('Plan reset');
     }}>Reset plan</Button>
+  );
+}
+
+/** Suggest groups around arrival times – locked behind three checks, and only before any group match starts. */
+function ArrivalGroups({ s, plan, model, now }: { s: TournamentStore; plan: Plan; model: Plan['model']; now: number }) {
+  const d = s.data!;
+  const confirm = useConfirm();
+  const blocked = regroupBlocked(d);
+  const anyTimes = Object.values(s.cfg.schedule?.players ?? {}).some((t) => t.arrive || t.leave);
+  const [opts, setOpts] = useState<GroupOption[] | null>(null);
+  const [pick, setPick] = useState<GroupOption | null>(null);
+  const [pin, setPin] = useState('');
+  const [word, setWord] = useState('');
+  const [busy, setBusy] = useState(false);
+  const current = opts?.find((o) => o.id === 'current');
+  const arrivesOf = (p: string) => { const t = s.cfg.schedule?.players?.[p]; return t?.gone ? 'gone' : t?.arrive && !t.here ? t.arrive : ''; };
+  const names = [...d.groups].sort((a, b) => a.position - b.position).map((g) => g.name);
+  const start = async (o: GroupOption) => {
+    if (!(await confirm({ title: 'Change the groups?', body: `This deletes every group fixture and draws new ones for the new groups. Called matches are cleared. It can't be undone automatically. ${d.tournament.status === 'groups' ? 'No group match has started yet, which is the only time this is allowed.' : ''}`, confirm: 'Continue', danger: true }))) return;
+    setPin(''); setWord(''); setPick(o);
+  };
+  const apply = async () => {
+    if (!pick) return;
+    if (!(await confirm({ title: 'Last check', body: `Re-draw ${d.entrants.length} players into ${pick.groups.length} groups now (“${pick.label}”)?`, confirm: 'Re-draw groups', danger: true }))) return;
+    setBusy(true);
+    try { await s.regroup(pick.groups, pin); toastOk('Groups re-drawn – new fixtures ready'); setPick(null); setOpts(null); }
+    catch (e: any) { toastErr(e.message); }
+    setBusy(false);
+  };
+  return (
+    <>
+      <SectionTitle>Groups by arrival</SectionTitle>
+      {blocked ? (
+        <Card className="p-4 text-sm text-white/50">🔒 Groups are locked: {blocked.toLowerCase()}. They can only be re-drawn before any group match starts.</Card>
+      ) : (
+        <Card className="space-y-3 p-4 text-sm">
+          <p className="text-white/60">Re-draw the groups around arrival times so the groups that are all here can play straight away. Each option is planned through to a finish time. {anyTimes ? '' : 'Add arrival times above first.'}</p>
+          {!opts ? (
+            <Button disabled={!anyTimes} onClick={() => setOpts(groupOptions(d, now, model))}>Suggest groups by arrival</Button>
+          ) : opts.length === 0 ? <p className="text-white/50">Not enough players or groups to suggest anything.</p> : (
+            <div className="space-y-2">
+              {opts.map((o, i) => {
+                const diff = current ? Math.round((current.finish - o.finish) / 60_000) : 0;
+                return (
+                  <div key={o.id} className={cx('rounded-xl border p-3', i === 0 ? 'border-oche-500/40 bg-oche-500/5' : 'border-white/10')} data-option={o.id}>
+                    <div className="flex flex-wrap items-baseline gap-x-2">
+                      <b>{o.label}</b>
+                      <span className="text-white/60">→ finish {hhmm(o.finish)}{o.id !== 'current' && current ? (diff > 0 ? ` (${diff} min earlier)` : diff < 0 ? ` (${-diff} min later)` : ' (same)') : ''}</span>
+                      {i === 0 && <Pill tone="green">Best</Pill>}
+                      {o.leaverIssues > 0 && <span className="text-xs text-flight-400">{o.leaverIssues} early leaver{o.leaverIssues > 1 ? 's' : ''} can't finish</span>}
+                    </div>
+                    <p className="text-xs text-white/45">{o.why}</p>
+                    <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
+                      {o.groups.map((g, gi) => (
+                        <div key={gi} className="text-xs"><span className="text-white/45">{names[gi]}:</span> {g.map((p) => `${s.name(p)}${arrivesOf(p) ? ` (${arrivesOf(p)})` : ''}`).join(', ')}</div>
+                      ))}
+                    </div>
+                    {o.id !== 'current' && <Button className="mt-2 px-3 py-1.5 text-xs" onClick={() => start(o)}>🔒 Use these groups…</Button>}
+                  </div>
+                );
+              })}
+              <Button variant="ghost" className="text-xs" onClick={() => setOpts(null)}>Close suggestions</Button>
+            </div>
+          )}
+        </Card>
+      )}
+      <Modal open={!!pick} onClose={() => setPick(null)} title="Unlock re-drawing the groups">
+        <div className="space-y-3 text-sm">
+          <p className="text-white/60">Enter the admin PIN and type <b className="text-white">REGROUP</b> to unlock.</p>
+          <Input type="password" inputMode="numeric" aria-label="Admin PIN" placeholder="Admin PIN" value={pin} onChange={(e) => setPin(e.target.value)} />
+          <Input aria-label="Type REGROUP" placeholder="Type REGROUP" autoCapitalize="characters" value={word} onChange={(e) => setWord(e.target.value)} />
+          <Button variant="primary" className="w-full" disabled={busy || !pin || word.trim() !== 'REGROUP'} onClick={apply}>{busy ? 'Re-drawing…' : 'Re-draw groups'}</Button>
+        </div>
+      </Modal>
+    </>
   );
 }

@@ -13,6 +13,16 @@ The version is shown at the bottom of the home page (`Oche v1.0.0 · build abc12
    working until it has been run.
 4. Version bump: `1.0.x` for fixes, `1.x.0` for small features, with an entry below.
 
+## 1.3.0 – 2 December 2026
+
+- **Replan fixtures:** when arrival or leave times change after the start, the Plan tab says so and
+  offers **Replan fixtures** (re-orders the uncalled group fixtures around who's here; groups,
+  results and called matches stay).
+- **Groups by arrival:** suggests re-drawn groups around arrival times – late arrivals together
+  (seeds balanced or strictly by arrival), spread out, or keep as is – each planned through to a
+  finish time, best first. Locked: only before any group match has started, and only after a
+  warning, the admin PIN, typing REGROUP and a last check. Fixtures are rebuilt for the new groups.
+
 ## 1.2.0 – 2 December 2026
 
 - **Night plan:** set the night's date, so a plan can be made days ahead. Start, arrivals, leavers and

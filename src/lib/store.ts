@@ -6,7 +6,7 @@ import { Outbox, type Op } from './outbox';
 import { evalVisit, type MatchState } from './scoring';
 import { stateFor } from './stats';
 import { backOfQueue, blankMatch, buildGroupFixtures, buildKnockout, callMatches, chooseMarker, finalMatch, groupName, progressBracket, resultPatch, shuffleGroupFixtures, uid } from './tournament';
-import { awayPlayers, leaveTimes, type PlayerTimes, type ScheduleConfig } from './schedule';
+import { awayPlayers, leaveTimes, regroupBlocked, type PlayerTimes, type ScheduleConfig } from './schedule';
 import { summarise, type MatchSummary } from './predict';
 import { notPlayed, type Dart, type Match, type Player, type TournamentConfig, type TournamentData, type Visit } from './types';
 
@@ -360,6 +360,29 @@ export class TournamentStore {
     await this.setPlayerTimes(pid, { arrive: t.arrive ?? nowHM, here: false, gone: undefined });
     for (const m of this.data!.matches.filter((m) => m.status === 'pending' && m.board && !m.bull_up_winner_id && !m.bull_up_skipped && (m.player1_id === pid || m.player2_id === pid))) this.uncall(m.id);
     if (this.cfg.autoCall) this.callBoards();
+  }
+
+  /** Is this the admin PIN? (asked again before anything drastic) */
+  async checkPin(pin: string) {
+    try { const m = await backend.join(this.t.code, pin); return m.role === 'admin'; } catch { return false; }
+  }
+  /**
+   * Re-draw the groups (e.g. around arrival times). Locked: only before any group match has started,
+   * and only with the admin PIN. Fixtures are rebuilt for the new groups.
+   */
+  async regroup(groups: string[][], pin: string) {
+    const blocked = regroupBlocked(this.data!);
+    if (blocked) throw new Error(`Groups can't be changed: ${blocked.toLowerCase()}`);
+    if (!(await this.checkPin(pin))) throw new Error('Wrong admin PIN');
+    const all = groups.flat();
+    if (all.length !== this.data!.entrants.length || new Set(all).size !== all.length) throw new Error('Every player must be in exactly one group');
+    const started = this.data!.tournament.status === 'groups';
+    if (started) for (const m of this.data!.matches.filter((m) => m.stage === 'group')) await this.remove('matches', { id: m.id });
+    await this.applyDistribution(groups);
+    if (started) {
+      await this.insert('matches', buildGroupFixtures(this.id, [...this.data!.groups], this.data!.entrants, this.cfg.lengths.group));
+      if (this.cfg.autoCall) this.callBoards();
+    }
   }
 
   /** Re-number unplayed, uncalled group fixtures in the plan's order (the board caller follows it). */

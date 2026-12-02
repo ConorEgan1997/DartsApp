@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { expectedLegs, modelFor, planNight, suggestions } from '../src/lib/schedule';
+import { expectedLegs, groupOptions, modelFor, planNight, regroupBlocked, suggestions } from '../src/lib/schedule';
 import { buildGroupFixtures, callMatches, defaultConfig } from '../src/lib/tournament';
 import type { Group, TournamentConfig, TournamentData } from '../src/lib/types';
 
@@ -175,6 +175,36 @@ describe('a set date', () => {
     // without a date, the same times mean tonight
     const tonight = planNight(night({ schedule: { start: '19:00', legMins: 4 } }, true), now);
     expect(tonight.start).toBe(at(2, 19));
+  });
+});
+
+describe('groups by arrival', () => {
+  // 12 players, 4 groups of 3; three arrive late (in different groups today)
+  function twelve(times: Record<string, { arrive: string }>, started = false): TournamentData {
+    const ids = 'ABCDEFGHIJKL'.split('');
+    const groups: Group[] = [0, 1, 2, 3].map((i) => ({ id: 'g' + i, tournament_id: 't', name: 'Group ' + 'ABCD'[i], position: i }));
+    const entrants = ids.map((p, i) => ({ tournament_id: 't', player_id: p, seed: i + 1, group_id: 'g' + (i % 4), group_pos: Math.floor(i / 4) }));
+    const config = { ...defaultConfig(), numGroups: 4, playersPerGroup: 3, qualifiersPerGroup: 1, boards: ['1', '2'], schedule: { start: '19:00', legMins: 4, restMins: 5, players: times } };
+    return { tournament: { id: 't', name: 'T', code: 'X', status: started ? 'groups' : 'setup', config, winner_id: null, created_at: '' }, players: ids.map((id) => ({ id, name: id })), groups, entrants,
+      matches: started ? buildGroupFixtures('t', groups, entrants, 3) : [], legs: [], visits: [] };
+  }
+  const late = { B: { arrive: '20:30' }, G: { arrive: '20:30' }, L: { arrive: '20:30' } };
+  it('puts the late arrivals together and plans an earlier finish than keeping or spreading them', () => {
+    const opts = groupOptions(twelve(late), NOW);
+    const best = opts[0];
+    expect(best.id === 'balanced' || best.id === 'together').toBe(true);
+    expect(best.groups.some((g) => ['B', 'G', 'L'].every((p) => g.includes(p)))).toBe(true);
+    const cur = opts.find((o) => o.id === 'current')!, spread = opts.find((o) => o.id === 'spread');
+    expect(best.finish).toBeLessThan(cur.finish);
+    if (spread) expect(best.finish).toBeLessThanOrEqual(spread.finish);
+    for (const o of opts) expect(o.groups.flat().sort().join('')).toBe('ABCDEFGHIJKL'); // everyone exactly once
+  });
+  it('is locked once any group match has started', () => {
+    const d = twelve(late, true);
+    expect(regroupBlocked(d)).toBeNull();
+    d.matches[0].bull_up_winner_id = d.matches[0].player1_id;
+    expect(regroupBlocked(d)).toMatch(/1 group match has already started/);
+    expect(regroupBlocked({ ...twelve(late, true), matches: [...twelve(late, true).matches, { ...d.matches[0], stage: 'ko' }] })).toMatch(/knockout/);
   });
 });
 

@@ -16,6 +16,8 @@ export interface ScheduleConfig {
   legMins?: number;     // minutes per leg if nothing has been played yet (default 4)
   restMins?: number;    // minimum rest between a player's matches (default 5)
   players?: Record<string, PlayerTimes>;
+  /** arrivals/leavers as they were when the fixture order was last replanned */
+  replanSig?: string;
   // match-length predictions
   formHalfLife?: number; // legs until a leg counts half (default 50)
   shrinkLegs?: number;   // how quickly a player's own numbers take over from the field average (default 10 legs)
@@ -352,4 +354,99 @@ export function suggestions(d: TournamentData, now = Date.now(), model?: Model) 
   add('board', 'One more board', { extraBoards: 1 });
   if ((cfg.schedule?.restMins ?? DEFAULT_REST_MINS) > 0) add('rest', 'No minimum rest between matches', { restMins: 0 });
   return out.sort((a, b) => b.saves - a.saves);
+}
+
+// ------------------------------------------------------------------ groups by arrival
+export interface GroupOption {
+  id: 'current' | 'together' | 'balanced' | 'spread';
+  label: string; why: string;
+  groups: string[][];          // player ids per group, in group order
+  finish: number; leaverIssues: number; score: number;
+}
+
+/** Fingerprint of who arrives / leaves when – the fixture order should be replanned when it changes. */
+export const attendanceSig = (sc?: ScheduleConfig) => JSON.stringify(Object.entries(sc?.players ?? {}).filter(([, t]) => t.arrive || t.leave || t.gone).map(([p, t]) => [p, t.arrive ?? '', t.leave ?? '', !!t.here, !!t.gone]).sort());
+
+/** Group sizes for n players in g groups: as even as possible, bigger groups first. */
+export function groupSizes(n: number, g: number) { return Array.from({ length: g }, (_, i) => Math.floor(n / g) + (i < n % g ? 1 : 0)); }
+
+/** Can the groups still be changed? Only before any group match has started (and no knockout). */
+export function regroupBlocked(d: TournamentData): string | null {
+  if (d.tournament.status === 'knockout' || d.tournament.status === 'complete') return 'The knockout has started';
+  if (d.matches.some((m) => m.stage !== 'group')) return 'The knockout has been drawn';
+  const started = d.matches.filter((m) => m.stage === 'group' && (m.status !== 'pending' || m.bull_up_winner_id || m.bull_up_skipped || m.marker_id)).length;
+  if (started) return `${started} group match${started > 1 ? 'es have' : ' has'} already started`;
+  if (d.groups.length < 2) return 'Needs at least 2 groups';
+  return null;
+}
+
+/**
+ * Ways to arrange the groups around arrival times, each planned through to a finish time:
+ *  - together: latest arrivals share group(s), so the other groups can play from the start
+ *  - balanced: same, but players arriving together are spread by seed across their groups
+ *  - spread: late arrivals one per group (each group waits a little)
+ *  - current: the groups as they are
+ * Best first (earliest finish, fewest early-leaver problems).
+ */
+export function groupOptions(d: TournamentData, now = Date.now(), model?: Model): GroupOption[] {
+  const cfg = d.tournament.config;
+  const sc = cfg.schedule ?? {};
+  const { start, toAbs } = nightClock(d, sc, now);
+  const t0 = Math.max(now, start ?? now);
+  const groups = [...d.groups].sort((a, b) => a.position - b.position);
+  const players = d.entrants.map((e) => e.player_id);
+  if (groups.length < 2 || players.length < groups.length * 2) return [];
+  const seed = new Map(d.entrants.map((e) => [e.player_id, e.seed ?? 999]));
+  const away = awayPlayers(cfg);
+  const arrive = (p: string) => (away.has(p) ? Math.max(toAbs(sc.players?.[p]?.arrive) ?? t0, t0) : t0);
+  const order = [...players].sort((a, b) => arrive(a) - arrive(b) || seed.get(a)! - seed.get(b)!);
+  const sizes = groupSizes(players.length, groups.length);
+  const M = model ?? modelFor(d, [], now);
+
+  const chunk = (list: string[]) => { const out: string[][] = []; let i = 0; for (const n of sizes) { out.push(list.slice(i, i + n)); i += n; } return out; };
+  const together = chunk(order);
+  // balanced: players who arrive at the same time are dealt by seed (serpentine) across the groups they'd fill
+  const balanced: string[][] = sizes.map(() => []);
+  const tiers = new Map<number, string[]>();
+  for (const p of order) { const k = arrive(p); tiers.set(k, [...(tiers.get(k) ?? []), p]); }
+  let gi = 0;
+  for (const [, tier] of [...tiers].sort((a, b) => a[0] - b[0])) {
+    const bySeed = [...tier].sort((a, b) => seed.get(a)! - seed.get(b)!);
+    // the groups this tier fills, in order, with their free places
+    const span: number[] = []; let need = bySeed.length;
+    for (let g = gi; g < sizes.length && need > 0; g++) { const free = sizes[g] - balanced[g].length; if (free > 0) { span.push(g); need -= free; } }
+    let k = 0, dir = 1, pos = 0;
+    while (k < bySeed.length) {
+      const g = span[pos];
+      if (balanced[g].length < sizes[g]) balanced[g].push(bySeed[k++]);
+      pos += dir; if (pos >= span.length || pos < 0) { dir = -dir; pos += dir; }
+      if (span.every((x) => balanced[x].length >= sizes[x])) break;
+    }
+    while (gi < sizes.length && balanced[gi].length >= sizes[gi]) gi++;
+  }
+  // spread: deal everyone in arrival order round the groups (serpentine), so late arrivals are one per group
+  const spread: string[][] = sizes.map(() => []);
+  { let pos = 0, dir = 1; for (const p of order) { while (spread[pos].length >= sizes[pos]) { pos += dir; if (pos >= sizes.length || pos < 0) { dir = -dir; pos += dir; } } spread[pos].push(p); pos += dir; if (pos >= sizes.length || pos < 0) { dir = -dir; pos += dir; } } }
+  const current = groups.map((g) => d.entrants.filter((e) => e.group_id === g.id).sort((a, b) => a.group_pos - b.group_pos).map((e) => e.player_id));
+  const currentOk = current.every((g) => g.length >= 2) && current.flat().length === players.length;
+
+  const evaluate = (gs: string[][]) => {
+    const entrants = d.entrants.map((e) => { const g = gs.findIndex((x) => x.includes(e.player_id)); return { ...e, group_id: groups[g].id, group_pos: gs[g].indexOf(e.player_id) }; });
+    const p = planNight({ ...d, entrants, matches: d.matches.filter((m) => m.stage !== 'group') }, now, {}, M);
+    const leaverIssues = p.warnings.filter((w) => /leaves at/.test(w.text)).length;
+    return { finish: p.finish, leaverIssues, score: p.finish + leaverIssues * 10 * MIN };
+  };
+  const out: GroupOption[] = [];
+  const seen = new Set<string>();
+  const add = (id: GroupOption['id'], label: string, why: string, gs: string[][]) => {
+    const sig = gs.map((g) => [...g].sort().join(',')).join('|');
+    if (seen.has(sig)) return;
+    seen.add(sig);
+    out.push({ id, label, why, groups: gs, ...evaluate(gs) });
+  };
+  if (currentOk) add('current', 'Keep the current groups', 'No change.', current);
+  add('balanced', 'Late arrivals together (seeds balanced)', 'Players arriving at the same time share groups, spread by seed; early groups play straight away.', balanced);
+  add('together', 'Late arrivals together (by arrival only)', 'Groups filled strictly in arrival order.', together);
+  add('spread', 'Late arrivals spread out', 'One late arrival per group; every group waits a little.', spread);
+  return out.sort((a, b) => a.score - b.score);
 }
