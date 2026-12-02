@@ -22,19 +22,20 @@ const MIN = 60_000;
 export const expectedLegs = (bestOf: number) => { const n = Math.ceil(bestOf / 2); return n + (n - 1) * 0.65; };
 
 /** 'HH:MM' → a time on the night. Times earlier than the start are after midnight. */
-export function nightClock(d: Pick<TournamentData, 'matches'>, sc: ScheduleConfig | undefined, now: number) {
-  const first = d.matches.map((m) => m.started_at).filter(Boolean).sort()[0];
-  const anchor = new Date(first ? Date.parse(first) : now);
-  const at = (hhmm: string) => { const [h, m] = hhmm.split(':').map(Number); const x = new Date(anchor); x.setHours(h, m, 0, 0); return x.getTime(); };
-  const startAbs = sc?.start ? at(sc.start) : null;
-  // a start "earlier" than the first match by a lot means the night started the day before (e.g. we're past midnight)
-  const start = startAbs !== null && first && startAbs - Date.parse(first) > 12 * 60 * MIN ? startAbs - 24 * 60 * MIN : startAbs;
+export function nightClock(_d: Pick<TournamentData, 'matches'>, sc: ScheduleConfig | undefined, now: number) {
+  const DAY = 24 * 60 * MIN;
+  const on = (hhmm: string, base: number) => { const [h, m] = hhmm.split(':').map(Number); const x = new Date(base); x.setHours(h, m, 0, 0); return x.getTime(); };
+  // The night is the one whose start is closest to now: at 04:30 a 16:00 start means this afternoon,
+  // at 00:30 a 19:00 start means last night.
+  const nearest = (hhmm: string) => [on(hhmm, now - DAY), on(hhmm, now), on(hhmm, now + DAY)].sort((a, b) => Math.abs(a - now) - Math.abs(b - now))[0];
+  const start = sc?.start && /^\d{1,2}:\d{2}$/.test(sc.start) ? nearest(sc.start) : null;
   const toAbs = (hhmm?: string) => {
     if (!hhmm || !/^\d{1,2}:\d{2}$/.test(hhmm)) return null;
-    let t = at(hhmm);
-    const ref = start ?? anchor.getTime();
-    if (t < ref - 2 * 60 * MIN) t += 24 * 60 * MIN; // e.g. 00:30 on a night that starts at 19:30
-    else if (t > ref + 22 * 60 * MIN) t -= 24 * 60 * MIN;
+    if (start === null) return nearest(hhmm);
+    // other times belong to the same night: from 2 hours before the start to 22 hours after it
+    let t = on(hhmm, start);
+    if (t < start - 2 * 60 * MIN) t += DAY;
+    else if (t > start + 22 * 60 * MIN) t -= DAY;
     return t;
   };
   return { start, toAbs };

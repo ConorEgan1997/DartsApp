@@ -64,6 +64,7 @@ function Summary({ s, plan, tips, finished }: { s: TournamentStore; plan: Plan; 
         </div>
         <div className="space-y-0.5 text-sm text-white/60">
           {sc.finishBy && <div>{plan.overBy ? <b className="text-flight-400">{plan.overBy} min over</b> : <b className="text-oche-400">On time</b>} (finish by {sc.finishBy})</div>}
+          {plan.start > Date.now() + 60_000 && <div>Plan starts at <b className="text-white/80">{hhmm(plan.start)}</b>{plan.start - Date.now() > 12 * 3600_000 ? ' tomorrow' : ''}</div>}
           {plan.groupsEnd && <div>Groups done ~{hhmm(plan.groupsEnd)}{ko.length ? ` · knockout ${ko.length} match${ko.length > 1 ? 'es' : ''}` : ''}</div>}
           <div>{plan.boards.length} board{plan.boards.length > 1 ? 's' : ''} · {plan.legMins} min a leg{plan.learned ? ' (learned)' : ''}</div>
         </div>

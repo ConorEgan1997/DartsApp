@@ -69,6 +69,29 @@ describe('night plan', () => {
   });
 });
 
+describe('planning a night later today (testing early in the morning)', () => {
+  it('at 04:28 a 16:00 start means this afternoon – even with a match already started at 04:00', () => {
+    const now = new Date(2026, 11, 2, 4, 28).getTime();
+    const d = night({ schedule: { start: '16:00', finishBy: '22:00', legMins: 4, restMins: 5, players: { A: { arrive: '16:30' } } } }, true);
+    const m = d.matches.find((x) => x.player1_id === 'B' || x.player2_id === 'B')!;
+    Object.assign(m, { status: 'live', board: '1', bull_up_winner_id: m.player1_id, started_at: new Date(2026, 11, 2, 4, 0).toISOString() });
+    const p = planNight(d, now);
+    const at = (h: number, mi = 0) => new Date(2026, 11, 2, h, mi).getTime();
+    expect(p.start).toBe(at(16));
+    expect(p.items.filter((i) => i.status === 'planned').every((i) => i.start >= at(16))).toBe(true);
+    expect(Math.min(...p.items.filter((i) => i.p1 === 'A' || i.p2 === 'A').map((i) => i.start))).toBeGreaterThanOrEqual(at(16, 30));
+    expect(p.finish).toBeLessThan(at(22));
+    expect(p.overBy).toBeNull();
+  });
+  it('at 00:30 a 19:00 start means last night', () => {
+    const now = new Date(2026, 11, 3, 0, 30).getTime();
+    const p = planNight(night({ schedule: { start: '19:00', finishBy: '01:00', legMins: 4 } }, true), now);
+    expect(p.start).toBe(now); // the night is under way: plan from now
+    expect(p.overBy).toBeGreaterThan(0); // finish-by is 01:00 tonight, 30 min away
+    expect(p.overBy!).toBeLessThan(180);
+  });
+});
+
 describe('board caller with arrivals and leavers', () => {
   it("doesn't call someone who isn't here yet, and calls an early leaver's match first", () => {
     const d = night({}, true);
