@@ -63,3 +63,10 @@ alter table public.visits replica identity default;
 -- the visits download is ordered by id within a tournament
 create index if not exists visits_tournament_id on public.visits(tournament_id, id);
 drop index if exists public.visits_tournament; -- covered by the index above
+
+-- indexes for the lookups the app makes on every request
+create index if not exists members_user on public.members(user_id);            -- "which tournaments am I in" (every read)
+create index if not exists groups_tournament on public.groups(tournament_id);    -- loading a tournament
+create index if not exists legs_tournament on public.legs(tournament_id);        -- loading a tournament
+create index if not exists matches_group on public.matches(group_id);            -- removing a group
+create index if not exists tp_group on public.tournament_players(group_id);      -- removing a group
