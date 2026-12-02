@@ -163,6 +163,21 @@ describe('planning a night later today (testing early in the morning)', () => {
   });
 });
 
+describe('a set date', () => {
+  it('pins the night to that date: start, arrivals and finish-by (past midnight too)', () => {
+    const now = new Date(2026, 11, 2, 17, 19).getTime(); // Wed 2 Dec, 17:19
+    const at = (dd: number, h: number, mi = 0) => new Date(2026, 11, dd, h, mi).getTime();
+    const d = night({ schedule: { date: '2026-12-05', start: '19:00', finishBy: '00:30', legMins: 4, players: { A: { arrive: '19:30' } } } }, true);
+    const p = planNight(d, now);
+    expect(p.start).toBe(at(5, 19));
+    expect(Math.min(...p.items.filter((i) => i.p1 === 'A' || i.p2 === 'A').map((i) => i.start))).toBeGreaterThanOrEqual(at(5, 19, 30));
+    expect(p.overBy).toBeNull(); // 00:30 is Sunday morning, after the night ends
+    // without a date, the same times mean tonight
+    const tonight = planNight(night({ schedule: { start: '19:00', legMins: 4 } }, true), now);
+    expect(tonight.start).toBe(at(2, 19));
+  });
+});
+
 describe('gone home', () => {
   it('their matches leave the plan with a warning, and the caller never calls them', () => {
     const d = night({ schedule: { start: '19:00', legMins: 4, players: { A: { gone: true, leave: '19:00' } } } }, true);

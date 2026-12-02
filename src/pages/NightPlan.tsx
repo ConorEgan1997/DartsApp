@@ -7,6 +7,12 @@ import { DEFAULT_LEG_MINS, DEFAULT_REST_MINS, modelFor, planNight, suggestions, 
 import { roundLabel } from '../lib/tournament';
 import { Button, Card, Field, Input, Pill, SectionTitle, cx, toastErr, toastOk, useConfirm } from '../components/ui';
 
+/** 'today', 'tomorrow' or e.g. 'Sat 5 Dec' */
+function dayLabel(t: number) {
+  const d0 = new Date(); d0.setHours(0, 0, 0, 0);
+  const days = Math.round((new Date(t).setHours(0, 0, 0, 0) - d0.getTime()) / 86400_000);
+  return days === 0 ? 'today' : days === 1 ? 'tomorrow' : new Date(t).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
+}
 const hhmm = (t: number) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 
 export default function NightPlan({ s }: { s: TournamentStore }) {
@@ -28,7 +34,10 @@ export default function NightPlan({ s }: { s: TournamentStore }) {
     <div className="space-y-4">
       <p className="text-sm text-white/60">Set the times for the night and when anyone is arriving late or leaving early. The plan lays every match out on your boards, knockout included, and updates as the night goes. The board caller follows it: players aren't called until they're marked here, and anyone leaving early gets their matches first.</p>
 
-      <Card className="grid grid-cols-2 gap-3 p-4 sm:grid-cols-4">
+      <Card className="grid grid-cols-2 gap-3 p-4 sm:grid-cols-5">
+        <Field label="Date" hint={sc.date ? undefined : 'Not set: the nearest night'}>
+          <Input type="date" aria-label="Date" value={sc.date ?? ''} onChange={(e) => s.setSchedule({ date: e.target.value || undefined })} />
+        </Field>
         <Field label="Start"><Input type="time" aria-label="Start time" value={sc.start ?? ''} onChange={(e) => s.setSchedule({ start: e.target.value || undefined })} /></Field>
         <Field label="Finish by"><Input type="time" aria-label="Finish by" value={sc.finishBy ?? ''} onChange={(e) => s.setSchedule({ finishBy: e.target.value || undefined })} /></Field>
         <Field label="Minutes per leg (until there's data)" hint={plan.learned ? `Learning from real matches now (~${plan.legMins} min an average leg)` : undefined}>
@@ -70,7 +79,7 @@ function Summary({ s, plan, tips, finished }: { s: TournamentStore; plan: Plan; 
         </div>
         <div className="space-y-0.5 text-sm text-white/60">
           {sc.finishBy && <div>{plan.overBy ? <b className="text-flight-400">{plan.overBy} min over</b> : <b className="text-oche-400">On time</b>} (finish by {sc.finishBy})</div>}
-          {plan.start > Date.now() + 60_000 && <div>Plan starts at <b className="text-white/80">{hhmm(plan.start)}</b>{plan.start - Date.now() > 12 * 3600_000 ? ' tomorrow' : ''}</div>}
+          {plan.start > Date.now() + 60_000 && <div>Plan starts <b className="text-white/80">{dayLabel(plan.start)} {hhmm(plan.start)}</b></div>}
           {plan.groupsEnd && <div>Groups done ~{hhmm(plan.groupsEnd)}{ko.length ? ` · knockout ${ko.length} match${ko.length > 1 ? 'es' : ''}` : ''}</div>}
           <div>{plan.boards.length} board{plan.boards.length > 1 ? 's' : ''} · ~{plan.legMins} min an average leg{plan.learned ? ' (learned)' : ''}</div>
           {plan.accuracy && <div>Tonight's predictions: <b className="text-white/80">±{plan.accuracy.mae} min</b> a match ({plan.accuracy.n} played)</div>}

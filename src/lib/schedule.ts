@@ -10,6 +10,7 @@ import type { Match, TournamentConfig, TournamentData } from './types';
 /** gone: left for the night – never called again, their remaining matches flagged for a walkover/void */
 export interface PlayerTimes { arrive?: string; leave?: string; here?: boolean; gone?: boolean }
 export interface ScheduleConfig {
+  date?: string;        // 'YYYY-MM-DD' – the night's date (without it: the night nearest to now)
   start?: string;       // 'HH:MM'
   finishBy?: string;    // 'HH:MM'
   legMins?: number;     // minutes per leg if nothing has been played yet (default 4)
@@ -36,12 +37,19 @@ export function nightClock(_d: Pick<TournamentData, 'matches'>, sc: ScheduleConf
   // The night is the one whose start is closest to now: at 04:30 a 16:00 start means this afternoon,
   // at 00:30 a 19:00 start means last night.
   const nearest = (hhmm: string) => [on(hhmm, now - DAY), on(hhmm, now), on(hhmm, now + DAY)].sort((a, b) => Math.abs(a - now) - Math.abs(b - now))[0];
-  const start = sc?.start && /^\d{1,2}:\d{2}$/.test(sc.start) ? nearest(sc.start) : null;
+  // a set date pins the night: start on that day (or midday if no start time), later times run on past midnight
+  const day = sc?.date && /^\d{4}-\d{2}-\d{2}$/.test(sc.date) ? (() => { const [y, mo, dd] = sc.date!.split('-').map(Number); return new Date(y, mo - 1, dd, 12).getTime(); })() : null;
+  const valid = (x?: string) => !!x && /^\d{1,2}:\d{2}$/.test(x);
+  const start = valid(sc?.start) ? (day !== null ? on(sc!.start!, day) : nearest(sc!.start!)) : null;
   const toAbs = (hhmm?: string) => {
-    if (!hhmm || !/^\d{1,2}:\d{2}$/.test(hhmm)) return null;
-    if (start === null) return nearest(hhmm);
+    if (!valid(hhmm)) return null;
+    if (start === null) {
+      if (day === null) return nearest(hhmm!);
+      const t = on(hhmm!, day);
+      return t < day - 6 * 60 * MIN ? t + DAY : t; // before 06:00 = after midnight
+    }
     // other times belong to the same night: from 2 hours before the start to 22 hours after it
-    let t = on(hhmm, start);
+    let t = on(hhmm!, start);
     if (t < start - 2 * 60 * MIN) t += DAY;
     else if (t > start + 22 * 60 * MIN) t -= DAY;
     return t;

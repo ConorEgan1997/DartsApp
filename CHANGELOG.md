@@ -13,6 +13,12 @@ The version is shown at the bottom of the home page (`Oche v1.0.0 · build abc12
    working until it has been run.
 4. Version bump: `1.0.x` for fixes, `1.x.0` for small features, with an entry below.
 
+## 1.2.0 – 2 December 2026
+
+- **Night plan:** set the night's date, so a plan can be made days ahead. Start, arrivals, leavers and
+  finish-by all belong to that date (times after midnight run into the next morning). Without a date
+  it plans the nearest night, as before. Reset plan clears it.
+
 ## 1.1.0 – 2 December 2026
 
 - **Night plan:** each player's status can be changed any time – Here, Not here, Gone home
