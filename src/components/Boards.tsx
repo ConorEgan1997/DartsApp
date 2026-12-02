@@ -189,7 +189,7 @@ export function YouAreUp({ s }: { s: TournamentStore }) {
 
 export function BoardsEditor({ s }: { s: TournamentStore }) {
   const boards = s.cfg.boards ?? [];
-  const setCount = (n: number) => s.updateConfig({ boards: Array.from({ length: n }, (_, i) => boards[i] ?? String(i + 1)) });
+  const setCount = (n: number) => s.setBoards(Array.from({ length: n }, (_, i) => boards[i] ?? String(i + 1)));
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">

@@ -275,10 +275,31 @@ export class TournamentStore {
     await this.update('tournaments', { id: this.id }, { status: 'knockout' });
   }
 
+  /** Change the boards. Matches called to a board that no longer exists go back to the queue. */
+  async setBoards(boards: string[]) {
+    await this.updateConfig({ boards, boardsOut: (this.cfg.boardsOut ?? []).filter((b) => boards.includes(b)) });
+    this.releaseOrphanCalls();
+    if (this.cfg.autoCall) this.callBoards();
+  }
+
+  /** Called-but-not-started matches sitting on a board that isn't in the board list (e.g. after
+   *  lowering the number of boards) – put them back in the queue so their players aren't stuck as "called". */
+  releaseOrphanCalls() {
+    const boards = this.cfg.boards ?? [];
+    if (!boards.length || !this.data) return 0;
+    const orphans = this.data.matches.filter((m) => m.status === 'pending' && m.board && !boards.includes(m.board) && !m.bull_up_winner_id && !m.bull_up_skipped);
+    for (const m of orphans) {
+      this.updateMatch(m.id, { board: null, marker_player_id: null });
+      if (m.marker_id) this.releaseMatch(m.id);
+    }
+    return orphans.length;
+  }
+
   /** Board caller: put the next suitable fixture on each free board (or just the given ones). */
   callBoards(only?: string[]) {
     const boards = this.cfg.boards ?? [];
     if (!boards.length) return 0;
+    this.releaseOrphanCalls(); // fixes matches stuck on boards that were removed
     const patches = callMatches(this.data!.matches, boards, only, { markerRule: this.cfg.markerRule ?? 'loser', players: this.data!.entrants.map((e) => e.player_id), out: this.cfg.boardsOut });
     for (const { id, patch } of patches) this.queueOp({ kind: 'call', matchId: id, board: patch.board!, marker: patch.marker_player_id ?? null });
     return patches.length;

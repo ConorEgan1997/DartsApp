@@ -57,6 +57,8 @@ function Centre({ s }: { s: TournamentStore }) {
   const [invite, setInvite] = useState(false);
   const [ipads, setIpads] = useState(false);
 
+  // tidy up matches left "called" on boards that have since been removed
+  useEffect(() => { if (!s.loading && s.data) { const n = s.releaseOrphanCalls(); if (n) toastOk(`${n} match${n > 1 ? 'es' : ''} on removed boards put back in the queue`); } }, [s.loading, (s.cfg.boards ?? []).join(',')]);
   const queue = useMemo(() => buildQueue(d), [s.version]);
   const rows = useMemo(() => playerRows(d), [s.version]);
   const alerts = useMemo(() => buildAlerts(d, now, { offline: s.outbox.offline, waiting: s.outbox.size }), [s.version, now]);
@@ -194,7 +196,7 @@ function AlertsStrip({ alerts, onRun }: { alerts: Alert[]; onRun: (a: Alert) => 
 }
 
 function BoardWall({ s, boards, queue, now, onEdit }: { s: TournamentStore; boards: ReturnType<typeof boardStatus>; queue: QueueItem[]; now: number; onEdit: (b: string) => void }) {
-  const liveOff = s.data!.matches.filter((m) => m.status === 'live' && !m.board);
+  const liveOff = s.data!.matches.filter((m) => m.status === 'live' && (!m.board || !boards.some((b) => b.board === m.board)));
   return (
     <Panel title="Boards" right={<span className="text-xs text-white/40">{boards.filter((b) => b.live).length} live · {boards.filter((b) => b.called).length} called · {boards.filter((b) => !b.live && !b.called).length} free</span>}>
       {boards.length === 0 && liveOff.length === 0 && <p className="text-white/40">No boards set up yet.</p>}
