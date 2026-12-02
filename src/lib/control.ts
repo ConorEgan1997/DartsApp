@@ -1,9 +1,10 @@
 // Command centre logic: the queue (with why a match can't go yet), player status and alerts.
+import { awayPlayers, leaveTimes } from './schedule';
 import { busyPlayers, groupStageComplete, groupTable, koRound, staleCalls } from './tournament';
 import type { Match, TournamentData } from './types';
 
 export interface QueueItem { match: Match; ready: boolean; reason: string | null }
-export type PlayerState = 'playing' | 'called' | 'marking' | 'waiting' | 'done';
+export type PlayerState = 'playing' | 'called' | 'marking' | 'waiting' | 'away' | 'done';
 export interface PlayerRow { playerId: string; state: PlayerState; board: string | null; matchId: string | null; lastFinished: string | null; left: number }
 export interface Alert { id: string; level: 'warn' | 'action' | 'info'; text: string; action?: 'call' | 'knockout' | 'summary' | 'groups' | 'skip'; board?: string; matchId?: string }
 
@@ -22,6 +23,8 @@ export function buildQueue(d: TournamentData): QueueItem[] {
     for (const p of [m.player1_id!, m.player2_id!]) where.set(p, `${name(d, p)} ${verb}${m.board ? ` on Board ${m.board}` : ''}`);
     if (m.marker_player_id && !where.has(m.marker_player_id)) where.set(m.marker_player_id, `${name(d, m.marker_player_id)} marking${m.board ? ` Board ${m.board}` : ''}`);
   }
+  const sc = d.tournament.config.schedule;
+  for (const p of awayPlayers(d.tournament.config)) if (!where.has(p)) where.set(p, `${name(d, p)} not here yet${sc?.players?.[p]?.arrive ? ` (expected ${sc.players[p].arrive})` : ''}`);
   return ms
     .filter((m) => m.status === 'pending' && !m.board && playing(m))
     .sort((a, b) => (a.stage === 'group' ? 0 : 1) - (b.stage === 'group' ? 0 : 1) || koRound(a) - koRound(b) || a.order_no - b.order_no)
@@ -34,6 +37,7 @@ export function buildQueue(d: TournamentData): QueueItem[] {
 /** What every player is doing right now. */
 export function playerRows(d: TournamentData): PlayerRow[] {
   const ms = d.matches.filter(playing);
+  const away = awayPlayers(d.tournament.config);
   return d.entrants.map((e) => {
     const p = e.player_id;
     const mine = ms.filter((m) => m.player1_id === p || m.player2_id === p);
@@ -42,7 +46,7 @@ export function playerRows(d: TournamentData): PlayerRow[] {
     const marking = ms.find((m) => m.marker_player_id === p && (m.status === 'live' || (m.status === 'pending' && m.board)));
     const left = mine.filter((m) => m.status !== 'complete').length;
     const lastFinished = mine.filter((m) => m.status === 'complete' && m.completed_at).map((m) => m.completed_at!).sort().pop() ?? null;
-    const state: PlayerState = live ? 'playing' : called ? 'called' : marking ? 'marking' : left ? 'waiting' : 'done';
+    const state: PlayerState = live ? 'playing' : called ? 'called' : marking ? 'marking' : left ? (away.has(p) ? 'away' : 'waiting') : 'done';
     const at = live ?? called ?? marking ?? null;
     return { playerId: p, state, board: at?.board ?? null, matchId: at?.id ?? null, lastFinished, left };
   });
@@ -69,6 +73,12 @@ export function buildAlerts(d: TournamentData, now = Date.now(), opts: { offline
     out.push({ id: 'stale-' + m.id, level: 'warn', text: `Board ${m.board}: ${name(d, m.player1_id)} v ${name(d, m.player2_id)} called ${mins >= 60 ? 'over an hour' : `${mins} min`} ago and not started`, action: 'skip', matchId: m.id, board: m.board ?? undefined });
   }
   if (d.tournament.status === 'groups' || d.tournament.status === 'knockout') {
+    const sc = cfg.schedule;
+    for (const [pid, l] of leaveTimes(d, cfg, now)) {
+      const left = ms.filter((m) => m.status !== 'complete' && (m.player1_id === pid || m.player2_id === pid)).length;
+      const mins = Math.round((l - now) / 60_000);
+      if (left && mins <= 30) out.push({ id: 'leave-' + pid, level: 'warn', text: mins > 0 ? `${name(d, pid)} leaves in ${mins} min with ${left} match${left > 1 ? 'es' : ''} still to play` : `${name(d, pid)} was due to leave at ${sc?.players?.[pid]?.leave} – ${left} match${left > 1 ? 'es' : ''} left (walkover or void them in Matches)` });
+    }
     const ready = buildQueue(d).filter((q) => q.ready);
     for (const b of boards.filter((x) => !cfg.boardsOut?.includes(x))) {
       const busy = ms.some((m) => m.board === b && playing(m) && (m.status === 'live' || m.status === 'pending'));

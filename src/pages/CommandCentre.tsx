@@ -15,6 +15,7 @@ import { Button, Card, Modal, Pill, Segmented, Select, Spinner, cx, toastOk, use
 import { MatchEditor } from './MatchesPage';
 import { InviteSheet } from './TournamentLayout';
 import { QR } from '../components/QR';
+import { planNight } from '../lib/schedule';
 import { boardLink } from '../lib/kiosk';
 
 /** True on phone-width screens (only one layout is rendered, never both). */
@@ -63,6 +64,7 @@ function Centre({ s }: { s: TournamentStore }) {
   const rows = useMemo(() => playerRows(d), [s.version]);
   const alerts = useMemo(() => buildAlerts(d, now, { offline: s.outbox.offline, waiting: s.outbox.size }), [s.version, now]);
   const prog = progress(d);
+  const planFinish = useMemo(() => (d.tournament.status === 'complete' ? null : new Date(planNight(d, now).finish).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })), [s.version, Math.floor(now / 60_000)]);
   const boards = boardStatus(s);
   const freeBoards = boards.filter((b) => !b.live && !b.called).map((b) => b.board);
 
@@ -119,6 +121,7 @@ function Centre({ s }: { s: TournamentStore }) {
             )}
             <Button className="px-3 py-1.5" onClick={() => setInvite(true)}>Invite & TV</Button>
             {!noBoards && <Button className="px-3 py-1.5" onClick={() => setIpads(true)}>Board iPads</Button>}
+            <Link to={`/t/${s.id}/plan`} className="rounded-lg bg-board-700 px-3 py-1.5 hover:bg-board-600">Plan{planFinish ? ` · ${planFinish}` : ''}</Link>
             <Link to={`/t/${s.id}/tv`} title="TV mode" className="hidden rounded-lg bg-board-700 px-3 py-1.5 hover:bg-board-600 md:inline-block">📺</Link>
             <span className="hidden font-display text-lg tabular text-white/70 lg:inline">{new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}</span>
           </div>
@@ -309,14 +312,14 @@ function QueuePanel({ s, queue, freeBoards, onEdit }: { s: TournamentStore; queu
   );
 }
 
-const STATE_LABEL: Record<PlayerState, string> = { playing: 'Playing', called: 'Called', marking: 'Marking', waiting: 'Waiting', done: 'Finished' };
-const STATE_TONE: Record<PlayerState, string> = { playing: 'bg-oche-500/20 text-oche-400', called: 'bg-amber-400/20 text-amber-200', marking: 'bg-sky-400/20 text-sky-300', waiting: 'bg-white/10 text-white/60', done: 'bg-white/5 text-white/30' };
+const STATE_LABEL: Record<PlayerState, string> = { playing: 'Playing', called: 'Called', marking: 'Marking', waiting: 'Waiting', away: 'Not here', done: 'Finished' };
+const STATE_TONE: Record<PlayerState, string> = { playing: 'bg-oche-500/20 text-oche-400', called: 'bg-amber-400/20 text-amber-200', marking: 'bg-sky-400/20 text-sky-300', waiting: 'bg-white/10 text-white/60', away: 'bg-flight-500/15 text-flight-400', done: 'bg-white/5 text-white/30' };
 
 function PlayersPanel({ s, rows, now }: { s: TournamentStore; rows: ReturnType<typeof playerRows>; now: number }) {
   const [filter, setFilter] = useState<PlayerState | 'all'>('all');
   const [q, setQ] = useState('');
   const counts = rows.reduce((a, r) => ({ ...a, [r.state]: (a[r.state] ?? 0) + 1 }), {} as Record<string, number>);
-  const order: PlayerState[] = ['playing', 'called', 'marking', 'waiting', 'done'];
+  const order: PlayerState[] = ['playing', 'called', 'marking', 'waiting', 'away', 'done'];
   const list = rows
     .filter((r) => (filter === 'all' || r.state === filter) && s.name(r.playerId).toLowerCase().includes(q.toLowerCase()))
     .sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state) || (a.lastFinished ?? '').localeCompare(b.lastFinished ?? '') || s.name(a.playerId).localeCompare(s.name(b.playerId)));
@@ -330,7 +333,13 @@ function PlayersPanel({ s, rows, now }: { s: TournamentStore; rows: ReturnType<t
         ))}
       </div>
       <div className="grid max-h-[420px] gap-1 overflow-y-auto sm:grid-cols-2">
-        {list.map((r) => (
+        {list.map((r) => r.state === 'away' ? (
+          <div key={r.playerId} className="flex items-center gap-2 rounded-lg bg-board-800/60 px-2 py-1.5">
+            <span className="min-w-0 flex-1 truncate font-medium">{s.name(r.playerId)}</span>
+            <span className="text-[11px] text-white/40">{s.cfg.schedule?.players?.[r.playerId]?.arrive ? `due ${s.cfg.schedule.players[r.playerId].arrive}` : ''}</span>
+            <button onClick={() => { s.setPlayerTimes(r.playerId, { here: true }); toastOk(`${s.name(r.playerId)} is here`); }} className="rounded-full bg-oche-500 px-2.5 py-0.5 text-[11px] font-semibold text-board-950">Here ✓</button>
+          </div>
+        ) : (
           <Link key={r.playerId} to={r.matchId ? `/t/${s.id}/match/${r.matchId}` : `/players/${r.playerId}`} className="flex items-center gap-2 rounded-lg bg-board-800/60 px-2 py-1.5 hover:bg-board-800">
             <span className="min-w-0 flex-1 truncate font-medium">{s.name(r.playerId)}</span>
             <span className={cx('rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase', STATE_TONE[r.state])}>{STATE_LABEL[r.state]}{r.board ? ` ${r.board}` : ''}</span>

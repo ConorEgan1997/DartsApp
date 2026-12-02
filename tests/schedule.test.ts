@@ -1,0 +1,82 @@
+import { describe, expect, it } from 'vitest';
+import { expectedLegs, planNight, suggestions } from '../src/lib/schedule';
+import { buildGroupFixtures, callMatches, defaultConfig } from '../src/lib/tournament';
+import type { Group, TournamentConfig, TournamentData } from '../src/lib/types';
+
+const NOW = new Date(2026, 11, 4, 19, 0).getTime(); // 19:00 local
+const P = 'ABCDEFGH'.split('');
+function night(cfg: Partial<TournamentConfig> = {}, started = false): TournamentData {
+  const groups: Group[] = [{ id: 'g1', tournament_id: 't', name: 'Group A', position: 0 }, { id: 'g2', tournament_id: 't', name: 'Group B', position: 1 }];
+  const entrants = P.map((p, i) => ({ tournament_id: 't', player_id: p, seed: i + 1, group_id: i < 4 ? 'g1' : 'g2', group_pos: i % 4 }));
+  const config = { ...defaultConfig(), numGroups: 2, playersPerGroup: 4, qualifiersPerGroup: 2, boards: ['1', '2'], schedule: { start: '19:00', legMins: 4, restMins: 5 }, ...cfg };
+  config.lengths = { ...config.lengths, group: 3, SF: 3, F: 5 };
+  return {
+    tournament: { id: 't', name: 'T', code: 'X', status: started ? 'groups' : 'setup', config, winner_id: null, created_at: '' },
+    players: P.map((id) => ({ id, name: id })), groups, entrants,
+    matches: started ? buildGroupFixtures('t', groups, entrants, 3) : [], legs: [], visits: [],
+  };
+}
+const hm = (t: number) => new Date(t).toTimeString().slice(0, 5);
+
+describe('night plan', () => {
+  it('plans every group match and the knockout on the boards, without clashes', () => {
+    const p = planNight(night(), NOW);
+    expect(p.items.filter((i) => i.stage === 'group')).toHaveLength(12);
+    expect(p.items.filter((i) => i.stage === 'ko').map((i) => i.round).sort()).toEqual(['F', 'SF', 'SF']);
+    for (const b of ['1', '2']) {
+      const on = p.items.filter((i) => i.board === b).sort((x, y) => x.start - y.start);
+      for (let i = 1; i < on.length; i++) expect(on[i].start).toBeGreaterThanOrEqual(on[i - 1].end);
+    }
+    for (const pid of P) {
+      const mine = p.items.filter((i) => i.p1 === pid || i.p2 === pid).sort((x, y) => x.start - y.start);
+      for (let i = 1; i < mine.length; i++) expect(mine[i].start - mine[i - 1].end).toBeGreaterThanOrEqual(5 * 60_000); // rest
+    }
+    const ko = p.items.filter((i) => i.stage === 'ko');
+    expect(Math.min(...ko.map((i) => i.start))).toBeGreaterThanOrEqual(p.groupsEnd!);
+    expect(p.items[0].start).toBe(NOW);
+    // 12 × Bo3 at 4 min/leg on 2 boards ≈ 64 min of groups, then semis and a Bo5 final
+    expect(expectedLegs(3)).toBeCloseTo(2.65);
+    expect((p.groupsEnd! - NOW) / 60_000).toBeGreaterThan(60);
+    expect((p.finish - NOW) / 60_000).toBeLessThan(150);
+  });
+  it('never plans a late arrival before they get there, and front-loads someone leaving early', () => {
+    const base = planNight(night({}, true), NOW);
+    const lastEnd = (p: ReturnType<typeof planNight>, pid: string) => Math.max(...p.items.filter((i) => i.p1 === pid || i.p2 === pid).map((i) => i.end));
+    const p = planNight(night({ schedule: { start: '19:00', legMins: 4, restMins: 5, players: { A: { arrive: '19:45' }, E: { leave: '19:50' } } } }, true), NOW);
+    const aMatches = p.items.filter((i) => i.p1 === 'A' || i.p2 === 'A');
+    expect(Math.min(...aMatches.map((i) => i.start))).toBeGreaterThanOrEqual(new Date(2026, 11, 4, 19, 45).getTime());
+    expect(lastEnd(p, 'E')).toBeLessThan(lastEnd(base, 'E'));
+    // once A is marked here, the arrival time no longer holds them back
+    const here = planNight(night({ schedule: { start: '19:00', legMins: 4, players: { A: { arrive: '19:45', here: true } } } }, true), NOW);
+    expect(Math.min(...here.items.filter((i) => i.p1 === 'A' || i.p2 === 'A').map((i) => i.start))).toBe(NOW);
+  });
+  it('warns when the night runs past the finish time, or a leaver can’t fit, and suggests fixes', () => {
+    const d = night({ schedule: { start: '19:00', finishBy: '20:30', legMins: 4, restMins: 5, players: { E: { leave: '19:20' } } } }, true);
+    const p = planNight(d, NOW);
+    expect(p.overBy).toBeGreaterThan(0);
+    expect(p.warnings.map((w) => w.text).join(' ')).toMatch(/Planned finish .* after your 20:30 finish/);
+    expect(p.warnings.some((w) => w.players?.includes('E'))).toBe(true);
+    const s = suggestions(d, NOW);
+    expect(s.map((x) => x.id)).toEqual(expect.arrayContaining(['group', 'board']));
+    expect(s.every((x) => x.finish < p.finish)).toBe(true);
+  });
+  it('handles times after midnight', () => {
+    const late = new Date(2026, 11, 4, 23, 30).getTime();
+    const p = planNight(night({ schedule: { start: '23:30', finishBy: '00:15', legMins: 4 } }, true), late);
+    expect(hm(p.items[0].start)).toBe('23:30');
+    expect(p.overBy).toBeGreaterThan(0); // finish-by is 00:15 the next morning, not the morning before
+    expect(p.overBy!).toBeLessThan(200);
+  });
+});
+
+describe('board caller with arrivals and leavers', () => {
+  it("doesn't call someone who isn't here yet, and calls an early leaver's match first", () => {
+    const d = night({}, true);
+    const away = new Set(['A']);
+    const leave = new Map([['G', NOW + 60 * 60_000]]);
+    const calls = callMatches(d.matches, ['1', '2'], undefined, { away, leave });
+    const called = calls.map((c) => d.matches.find((m) => m.id === c.id)!);
+    expect(called.some((m) => m.player1_id === 'A' || m.player2_id === 'A')).toBe(false);
+    expect(called[0].player1_id === 'G' || called[0].player2_id === 'G').toBe(true);
+  });
+});

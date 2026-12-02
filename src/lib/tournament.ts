@@ -1,6 +1,7 @@
 // Tournament logic: group distribution, round-robin fixtures, league tables,
 // tie-breaks, qualification and knockout bracket generation/progression.
-import type { Group, Match, Stage, TieBreaker, TournamentConfig, TournamentData, TournamentPlayer } from './types';
+import type { Group, KoDraw, Match, Stage, TieBreaker, TournamentConfig, TournamentData, TournamentPlayer } from './types';
+import { computeStats } from './stats';
 
 export const uid = (): string => crypto.randomUUID();
 export const groupName = (i: number) => 'Group ' + String.fromCharCode(65 + i);
@@ -81,10 +82,12 @@ export function blankMatch(p: Partial<Match> & Pick<Match, 'tournament_id' | 'st
 export interface TableRow {
   playerId: string; played: number; won: number; lost: number;
   legsFor: number; legsAgainst: number; legDiff: number; points: number;
+  /** 3-dart average in this group's matches (only when visits are given) */
+  avg?: number;
   position: number; tied: boolean; // tied = unresolved by tie-breakers -> playoff needed
 }
 
-export function groupTable(groupId: string, data: Pick<TournamentData, 'entrants' | 'matches'>, cfg: TournamentConfig): TableRow[] {
+export function groupTable(groupId: string, data: Pick<TournamentData, 'entrants' | 'matches'> & Partial<Pick<TournamentData, 'legs' | 'visits'>>, cfg: TournamentConfig): TableRow[] {
   const ids = data.entrants.filter((e) => e.group_id === groupId).sort((a, b) => a.group_pos - b.group_pos).map((e) => e.player_id);
   const ms = data.matches.filter((m) => m.stage === 'group' && m.group_id === groupId && m.status === 'complete' && m.result_type !== 'void');
   const rows = new Map<string, TableRow>(ids.map((id) => [id, { playerId: id, played: 0, won: 0, lost: 0, legsFor: 0, legsAgainst: 0, legDiff: 0, points: 0, position: 0, tied: false }]));
@@ -99,12 +102,19 @@ export function groupTable(groupId: string, data: Pick<TournamentData, 'entrants
     (aWon ? a : b).points += cfg.pointsWin; (aWon ? b : a).points += cfg.pointsLoss;
   }
   for (const r of rows.values()) r.legDiff = r.legsFor - r.legsAgainst;
+  if (data.visits) {
+    // 3-dart average over this group's played matches (walkovers/voids have no darts that count)
+    const ids = new Set(ms.map((m) => m.id));
+    const t = { id: '', name: '', code: '', status: 'groups', config: cfg, winner_id: null, created_at: '' } as const;
+    const st = computeStats(ms.map((match) => ({ match, tournament: t as any })), data.legs ?? [], data.visits.filter((v) => ids.has(v.match_id)), [...rows.keys()], { includeHandicap: true });
+    for (const r of rows.values()) r.avg = Math.round((st.get(r.playerId)?.avg ?? 0) * 100) / 100;
+  }
 
   const h2hPoints = (pid: string, among: string[]) => ms
     .filter((m) => among.includes(m.player1_id!) && among.includes(m.player2_id!) && m.winner_id === pid).length;
 
   const key = (r: TableRow, tb: TieBreaker, among: string[]) =>
-    tb === 'points' ? r.points : tb === 'legDiff' ? r.legDiff : tb === 'legsFor' ? r.legsFor : h2hPoints(r.playerId, among);
+    tb === 'points' ? r.points : tb === 'legDiff' ? r.legDiff : tb === 'legsFor' ? r.legsFor : tb === 'avg' ? r.avg ?? 0 : h2hPoints(r.playerId, among);
 
   // Sort by points, then resolve ties group-by-group using the configured breakers in order.
   const order: TieBreaker[] = ['points', ...cfg.tieBreakers.filter((t) => t !== 'points')];
@@ -268,15 +278,41 @@ export function groupResults(data: TournamentData) {
   }));
 }
 
-export function buildKnockout(data: TournamentData): Match[] {
+/**
+ * Put qualifiers in seed order for the chosen draw:
+ *  - seeded: group winners first (group order), then runners-up, … (classic)
+ *  - ranked: by finishing position, then points per match, leg difference per match, legs won per match, average
+ *  - random: a random draw (group-mates are still kept apart in the first round where possible)
+ */
+export function drawQualifiers(entrants: Entrant[], draw: KoDraw = 'seeded', rows: Map<string, TableRow> = new Map(), random: () => number = Math.random): Entrant[] {
+  if (draw === 'random') {
+    const a = [...entrants];
+    for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+    return a;
+  }
+  if (draw === 'ranked') {
+    const per = (e: Entrant, f: (r: TableRow) => number) => { const r = rows.get(e.playerId); return r && r.played ? f(r) / r.played : 0; };
+    return [...entrants].sort((a, b) => a.rank - b.rank
+      || per(b, (r) => r.points) - per(a, (r) => r.points)
+      || per(b, (r) => r.legDiff) - per(a, (r) => r.legDiff)
+      || per(b, (r) => r.legsFor) - per(a, (r) => r.legsFor)
+      || (rows.get(b.playerId)?.avg ?? 0) - (rows.get(a.playerId)?.avg ?? 0));
+  }
+  return entrants;
+}
+
+export function buildKnockout(data: TournamentData, random: () => number = Math.random): Match[] {
   const cfg = data.tournament.config;
   const res = groupResults(data);
+  const rows = new Map<string, TableRow>();
+  if ((cfg.koDraw ?? 'seeded') === 'ranked') for (const g of data.groups) for (const r of groupTable(g.id, data, cfg)) rows.set(r.playerId, r);
+  const draw = (e: Entrant[]) => drawQualifiers(e, cfg.koDraw ?? 'seeded', rows, random);
   const startOrder = Math.max(0, ...data.matches.map((m) => m.order_no)) + 1;
-  const main = buildBracket(data.tournament.id, 'ko', seedQualifiers(res, 0, cfg.qualifiersPerGroup), cfg, startOrder);
+  const main = buildBracket(data.tournament.id, 'ko', draw(seedQualifiers(res, 0, cfg.qualifiersPerGroup)), cfg, startOrder);
   let plate: Match[] = [];
   if (cfg.plate) {
     const maxSize = Math.max(...res.map((r) => r.order.length));
-    plate = buildBracket(data.tournament.id, 'plate', seedQualifiers(res, cfg.qualifiersPerGroup, maxSize - cfg.qualifiersPerGroup), cfg, startOrder + main.length);
+    plate = buildBracket(data.tournament.id, 'plate', draw(seedQualifiers(res, cfg.qualifiersPerGroup, maxSize - cfg.qualifiersPerGroup)), cfg, startOrder + main.length);
   }
   return [...main, ...plate];
 }
@@ -391,7 +427,7 @@ export function chooseMarker(matches: Match[], match: Match, board: string, rule
  *  - give a rest: avoid players who finished one of the last few matches, when another match is available
  *  - otherwise follow the fixture order
  */
-export function callMatches(matches: Match[], boards: string[], onlyBoards?: string[], opts: { markerRule?: 'loser' | 'winner' | 'free' | 'none'; players?: string[]; out?: string[] } = {}): { id: string; patch: Partial<Match> }[] {
+export function callMatches(matches: Match[], boards: string[], onlyBoards?: string[], opts: { markerRule?: 'loser' | 'winner' | 'free' | 'none'; players?: string[]; out?: string[]; away?: Set<string>; leave?: Map<string, number> } = {}): { id: string; patch: Partial<Match> }[] {
   const work = matches.map((m) => ({ ...m }));
   const patches: { id: string; patch: Partial<Match> }[] = [];
   const completed = work.filter((m) => m.status === 'complete' && m.completed_at && m.player1_id && m.player2_id)
@@ -401,11 +437,13 @@ export function callMatches(matches: Match[], boards: string[], onlyBoards?: str
   for (const board of onlyBoards ?? boards) {
     if (!boards.includes(board) || opts.out?.includes(board) || boardBusy(work, board)) continue;
     const { playing, marking } = busyPlayers(work);
-    const busy = new Set([...playing, ...marking]); // a player marking elsewhere can't be called to play
+    const busy = new Set([...playing, ...marking, ...(opts.away ?? [])]); // marking elsewhere or not here yet: can't be called to play
     const eligible = work.filter((m) => m.status === 'pending' && !m.board && m.player1_id && m.player2_id && !busy.has(m.player1_id) && !busy.has(m.player2_id));
     if (!eligible.length) continue;
     const tired = (m: Match) => (recent.has(m.player1_id!) || recent.has(m.player2_id!) ? 1 : 0);
-    eligible.sort((a, b) => stageRank(a) - stageRank(b) || tired(a) - tired(b) || koRound(a) - koRound(b) || a.order_no - b.order_no);
+    // players leaving early get their matches first (soonest leaver first)
+    const leaving = (m: Match) => Math.min(opts.leave?.get(m.player1_id!) ?? Infinity, opts.leave?.get(m.player2_id!) ?? Infinity);
+    eligible.sort((a, b) => stageRank(a) - stageRank(b) || (leaving(a) === leaving(b) ? 0 : leaving(a) < leaving(b) ? -1 : 1) || tired(a) - tired(b) || koRound(a) - koRound(b) || a.order_no - b.order_no);
     const pick = eligible[0];
     pick.board = board;
     pick.marker_player_id = chooseMarker(work, pick, board, opts.markerRule ?? 'loser', opts.players);

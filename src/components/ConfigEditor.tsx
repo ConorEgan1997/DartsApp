@@ -1,7 +1,8 @@
 import type { TieBreaker, TournamentConfig } from '../lib/types';
 import { Field, Input, Segmented, Stepper, Toggle } from './ui';
 
-const TB_LABEL: Record<TieBreaker, string> = { points: 'Points', legDiff: 'Leg difference', legsFor: 'Legs won', h2h: 'Head-to-head' };
+const TB_LABEL: Record<TieBreaker, string> = { points: 'Points', legDiff: 'Leg difference', legsFor: 'Legs won', h2h: 'Head-to-head', avg: '3-dart average (group matches)' };
+const ALL_TB: TieBreaker[] = ['legDiff', 'legsFor', 'h2h', 'avg'];
 
 export function LengthsEditor({ cfg, onChange, knockoutRounds }: { cfg: TournamentConfig; onChange: (p: Partial<TournamentConfig>) => void; knockoutRounds?: string[] }) {
   const rows: [string, string][] = [['group', 'Group stage'], ['R16', 'Last 16'], ['QF', 'Quarter-finals'], ['SF', 'Semi-finals'], ['F', 'Final']];
@@ -21,13 +22,6 @@ export function LengthsEditor({ cfg, onChange, knockoutRounds }: { cfg: Tourname
 }
 
 export default function ConfigEditor({ cfg, onChange, lockedStructure }: { cfg: TournamentConfig; onChange: (p: Partial<TournamentConfig>) => void; lockedStructure?: boolean }) {
-  const tbs = cfg.tieBreakers;
-  const move = (i: number, d: number) => {
-    const next = [...tbs]; const j = i + d;
-    if (j < 0 || j >= next.length) return;
-    [next[i], next[j]] = [next[j], next[i]];
-    onChange({ tieBreakers: next });
-  };
   return (
     <div className="space-y-5">
       <div className="space-y-3">
@@ -62,20 +56,10 @@ export default function ConfigEditor({ cfg, onChange, lockedStructure }: { cfg: 
         <Field label="Points for a win">
           <Segmented value={cfg.pointsWin} onChange={(v) => onChange({ pointsWin: v })} options={[{ value: 2, label: '2 points' }, { value: 3, label: '3 points' }]} />
         </Field>
-        <div>
-          <span className="text-xs uppercase tracking-wide text-white/50">Tie-break order (after points)</span>
-          <ol className="mt-1 space-y-1">
-            {tbs.map((t, i) => (
-              <li key={t} className="flex items-center gap-2 rounded-lg bg-board-800 px-3 py-1.5 text-sm">
-                <span className="w-5 text-white/40">{i + 1}.</span><span className="flex-1">{TB_LABEL[t]}</span>
-                <button type="button" className="px-2 text-white/60" onClick={() => move(i, -1)}>▲</button>
-                <button type="button" className="px-2 text-white/60" onClick={() => move(i, 1)}>▼</button>
-              </li>
-            ))}
-            <li className="px-3 text-xs text-white/40">{tbs.length + 1}. Still level → flagged for a deciding playoff (admin sets order)</li>
-          </ol>
-        </div>
+        <TieBreakEditor cfg={cfg} onChange={onChange} />
       </div>
+
+      <KoDrawEditor cfg={cfg} onChange={onChange} />
 
       <div className="divide-y divide-white/5">
         <Toggle label="Alternate who throws first each leg" checked={cfg.alternateStart} onChange={(v) => onChange({ alternateStart: v })} />
@@ -83,6 +67,51 @@ export default function ConfigEditor({ cfg, onChange, lockedStructure }: { cfg: 
         <Toggle label="Third-place playoff" checked={cfg.thirdPlace} onChange={(v) => onChange({ thirdPlace: v })} />
         <Toggle label="Plate competition for non-qualifiers" checked={cfg.plate} onChange={(v) => onChange({ plate: v })} />
       </div>
+    </div>
+  );
+}
+
+export function TieBreakEditor({ cfg, onChange }: { cfg: TournamentConfig; onChange: (p: Partial<TournamentConfig>) => void }) {
+  const tbs = cfg.tieBreakers;
+  const move = (i: number, d: number) => {
+    const next = [...tbs]; const j = i + d;
+    if (j < 0 || j >= next.length) return;
+    [next[i], next[j]] = [next[j], next[i]];
+    onChange({ tieBreakers: next });
+  };
+  return (
+    <div>
+      <span className="text-xs uppercase tracking-wide text-white/50">Tie-break order (after points)</span>
+      <ol className="mt-1 space-y-1">
+        {tbs.map((t, i) => (
+          <li key={t} className="flex items-center gap-2 rounded-lg bg-board-800 px-3 py-1.5 text-sm">
+            <span className="w-5 text-white/40">{i + 1}.</span><span className="flex-1">{TB_LABEL[t]}</span>
+            <button type="button" className="px-2 text-white/60" onClick={() => move(i, -1)}>▲</button>
+            <button type="button" className="px-2 text-white/60" onClick={() => move(i, 1)}>▼</button>
+            <button type="button" aria-label={`Remove ${TB_LABEL[t]}`} className="px-2 text-white/40 hover:text-flight-400" onClick={() => onChange({ tieBreakers: tbs.filter((x) => x !== t) })}>✕</button>
+          </li>
+        ))}
+        {ALL_TB.filter((t) => !tbs.includes(t)).map((t) => (
+          <li key={t}>
+            <button type="button" className="w-full rounded-lg border border-dashed border-white/15 px-3 py-1.5 text-left text-sm text-white/60 hover:text-white" onClick={() => onChange({ tieBreakers: [...tbs, t] })}>+ Add {TB_LABEL[t]}</button>
+          </li>
+        ))}
+        <li className="px-3 text-xs text-white/40">{tbs.length + 1}. Still level → flagged for a deciding playoff (admin sets order)</li>
+      </ol>
+    </div>
+  );
+}
+
+export function KoDrawEditor({ cfg, onChange }: { cfg: TournamentConfig; onChange: (p: Partial<TournamentConfig>) => void }) {
+  return (
+    <div className="space-y-2">
+      <h3 className="text-xs uppercase tracking-wide text-white/50">Knockout draw</h3>
+      <Segmented value={cfg.koDraw ?? 'seeded'} onChange={(v) => onChange({ koDraw: v })} options={[{ value: 'seeded', label: 'Seeded' }, { value: 'ranked', label: 'Ranked' }, { value: 'random', label: 'Random draw' }]} />
+      <p className="text-xs text-white/40">{{
+        seeded: 'Group winners are the top seeds (group A winner first), then runners-up. Winners meet runners-up in the first round and get any byes.',
+        ranked: 'Seeds by group finish, then by record across all groups (points per match, leg difference, legs won, average) – the best group winner is the No. 1 seed.',
+        random: 'A random draw when the knockout is generated – anyone can meet anyone, and byes go at random. Players from the same group are kept apart in the first round where possible.',
+      }[cfg.koDraw ?? 'seeded']}</p>
     </div>
   );
 }

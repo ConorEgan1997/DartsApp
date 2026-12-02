@@ -16,6 +16,7 @@ export default function GroupsPage({ s }: { s: TournamentStore }) {
     <div className="grid gap-4 lg:grid-cols-2">
       {groups.map((g) => {
         const table = groupTable(g.id, d, cfg);
+        const showAvg = cfg.tieBreakers.includes('avg');
         const fixtures = d.matches.filter((m) => m.stage === 'group' && m.group_id === g.id).sort((a, b) => a.order_no - b.order_no);
         const complete = fixtures.length > 0 && fixtures.every((m) => m.status === 'complete');
         const overridden = !!cfg.groupOrderOverride?.[g.id];
@@ -31,7 +32,7 @@ export default function GroupsPage({ s }: { s: TournamentStore }) {
             <div className="-mx-1 overflow-x-auto">
               <table className="w-full text-sm tabular">
                 <thead className="text-[11px] uppercase text-white/40">
-                  <tr><th className="px-1 text-left">#</th><th className="px-1 text-left">Player</th><th>P</th><th>W</th><th>L</th><th>LF</th><th>LA</th><th>LD</th><th className="text-oche-400">Pts</th></tr>
+                  <tr><th className="px-1 text-left">#</th><th className="px-1 text-left">Player</th><th>P</th><th>W</th><th>L</th><th>LF</th><th>LA</th><th>LD</th><th className="text-oche-400">Pts</th>{showAvg && <th>Avg</th>}</tr>
                 </thead>
                 <tbody>
                   {table.map((r) => {
@@ -44,6 +45,7 @@ export default function GroupsPage({ s }: { s: TournamentStore }) {
                         <td className="text-center">{r.legsFor}</td><td className="text-center">{r.legsAgainst}</td>
                         <td className="text-center">{r.legDiff > 0 ? '+' : ''}{r.legDiff}</td>
                         <td className="text-center font-bold text-oche-400">{r.points}</td>
+                        {showAvg && <td className="text-center text-white/60">{r.played ? (r.avg ?? 0).toFixed(1) : '–'}</td>}
                       </tr>
                     );
                   })}

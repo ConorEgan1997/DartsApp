@@ -6,6 +6,7 @@ import { Outbox, type Op } from './outbox';
 import { evalVisit, type MatchState } from './scoring';
 import { stateFor } from './stats';
 import { backOfQueue, blankMatch, buildGroupFixtures, buildKnockout, callMatches, chooseMarker, finalMatch, groupName, progressBracket, resultPatch, shuffleGroupFixtures, uid } from './tournament';
+import { awayPlayers, leaveTimes, type PlayerTimes, type ScheduleConfig } from './schedule';
 import { notPlayed, type Dart, type Match, type Player, type TournamentConfig, type TournamentData, type Visit } from './types';
 
 type Listener = () => void;
@@ -300,9 +301,40 @@ export class TournamentStore {
     const boards = this.cfg.boards ?? [];
     if (!boards.length) return 0;
     this.releaseOrphanCalls(); // fixes matches stuck on boards that were removed
-    const patches = callMatches(this.data!.matches, boards, only, { markerRule: this.cfg.markerRule ?? 'loser', players: this.data!.entrants.map((e) => e.player_id), out: this.cfg.boardsOut });
+    const away = awayPlayers(this.cfg);
+    const patches = callMatches(this.data!.matches, boards, only, { markerRule: this.cfg.markerRule ?? 'loser', players: this.data!.entrants.map((e) => e.player_id).filter((p) => !away.has(p)), out: this.cfg.boardsOut, away, leave: leaveTimes(this.data!, this.cfg) });
     for (const { id, patch } of patches) this.queueOp({ kind: 'call', matchId: id, board: patch.board!, marker: patch.marker_player_id ?? null });
     return patches.length;
+  }
+
+  // ------------------------------------------------------------ night plan
+  async setSchedule(patch: Partial<ScheduleConfig>) { await this.updateConfig({ schedule: { ...(this.cfg.schedule ?? {}), ...patch } }); }
+  async setPlayerTimes(pid: string, patch: Partial<PlayerTimes>) {
+    const players = { ...(this.cfg.schedule?.players ?? {}) };
+    const next = { ...(players[pid] ?? {}), ...patch };
+    for (const k of Object.keys(next) as (keyof PlayerTimes)[]) if (next[k] === '' || next[k] === undefined) delete next[k];
+    if (Object.keys(next).length) players[pid] = next; else delete players[pid];
+    await this.setSchedule({ players });
+    if (patch.here && this.cfg.autoCall) this.callBoards(); // they're here: maybe a board can use them now
+  }
+  /** Re-number unplayed, uncalled group fixtures in the plan's order (the board caller follows it). */
+  applyPlanOrder(ids: string[]) {
+    const open = this.data!.matches.filter((m) => m.stage === 'group' && m.status === 'pending' && !m.board && ids.includes(m.id));
+    const slots = open.map((m) => m.order_no).sort((a, b) => a - b);
+    const seq = ids.filter((id) => open.some((m) => m.id === id));
+    seq.forEach((id, i) => { if (this.match(id)!.order_no !== slots[i]) this.updateMatch(id, { order_no: slots[i] }); });
+    return seq.length;
+  }
+  /** Change match lengths for everything not started yet (a plan suggestion). */
+  async shortenMatches(what: { group?: number; koDelta?: number }) {
+    const lengths = { ...this.cfg.lengths };
+    if (what.group) lengths.group = what.group;
+    if (what.koDelta) for (const r of Object.keys(lengths)) if (r !== 'group' && r !== 'F' && lengths[r]) lengths[r] = Math.max(1, lengths[r]! + what.koDelta);
+    await this.updateConfig({ lengths });
+    for (const m of this.data!.matches.filter((m) => m.status === 'pending' && !m.bull_up_winner_id && !m.bull_up_skipped)) {
+      const bo = m.stage === 'group' ? (what.group ?? m.best_of) : m.round === 'F' ? m.best_of : what.koDelta ? Math.max(1, m.best_of + what.koDelta) : m.best_of;
+      if (bo !== m.best_of) this.updateMatch(m.id, { best_of: bo });
+    }
   }
 
   /** Take a called (not started) match off its board. It keeps its place in the queue. */

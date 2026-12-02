@@ -5,7 +5,7 @@ import type { TournamentStore } from '../lib/store';
 import { computeStats, statsToCsv } from '../lib/stats';
 import { roundLabel } from '../lib/tournament';
 import type { Player, TournamentConfig } from '../lib/types';
-import ConfigEditor, { LengthsEditor } from '../components/ConfigEditor';
+import ConfigEditor, { KoDrawEditor, LengthsEditor, TieBreakEditor } from '../components/ConfigEditor';
 import { BoardsEditor } from '../components/Boards';
 import { HandicapsEditor } from '../components/Handicaps';
 import { Button, Card, Field, Input, SectionTitle, toastOk, useConfirm } from '../components/ui';
@@ -79,6 +79,16 @@ export default function AdminPage({ s }: { s: TournamentStore }) {
         {started ? <LengthsEditor cfg={cfg} onChange={changeConfig} knockoutRounds={koRounds.length ? koRounds : undefined} /> : <ConfigEditor cfg={cfg} onChange={changeConfig} />}
         {started && <p className="mt-2 text-xs text-white/40">Changes apply to matches not yet started. Scoring rules are locked once the tournament starts.</p>}
       </Card>
+      {started && (
+        <>
+          <SectionTitle>Group tie-breaks & knockout draw</SectionTitle>
+          <Card className="space-y-5 p-4">
+            <TieBreakEditor cfg={cfg} onChange={changeConfig} />
+            <KoDrawEditor cfg={cfg} onChange={changeConfig} />
+            {d.matches.some((m) => m.stage === 'ko') && <p className="text-xs text-white/40">The knockout is already drawn – a new draw setting is used if you generate it again.</p>}
+          </Card>
+        </>
+      )}
 
       {started && cfg.handicaps && <><SectionTitle>Handicaps</SectionTitle><HandicapsEditor s={s} /></>}
 

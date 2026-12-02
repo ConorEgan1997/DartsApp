@@ -13,6 +13,7 @@ import KnockoutPage from './KnockoutPage';
 import MatchesPage from './MatchesPage';
 import StatsPage from './StatsPage';
 import SetupPage from './SetupPage';
+import NightPlan from './NightPlan';
 import AdminPage from './AdminPage';
 
 const STAGE: Record<string, string> = { setup: 'Setting up', groups: 'Group stage', knockout: 'Knockout', complete: 'Complete' };
@@ -42,6 +43,7 @@ export default function TournamentLayout() {
   const tabs: [string, string][] = [['', 'Overview']];
   if (d.tournament.status === 'setup') { if (isAdmin) tabs.push(['setup', 'Setup']); }
   else tabs.push(['groups', 'Groups'], ['knockout', 'Knockout'], ['matches', 'Matches'], ['stats', 'Stats']);
+  if (isAdmin && d.tournament.status !== 'complete') tabs.push(['plan', 'Plan']);
   if (isAdmin) tabs.push(['admin', 'Admin']);
 
   return (
@@ -73,6 +75,7 @@ export default function TournamentLayout() {
           <Route path="knockout" element={<KnockoutPage s={s} />} />
           <Route path="matches" element={<MatchesPage s={s} />} />
           <Route path="stats" element={<StatsPage s={s} />} />
+          <Route path="plan" element={isAdmin ? <NightPlan s={s} /> : <Navigate to=".." />} />
           <Route path="admin" element={isAdmin ? <AdminPage s={s} /> : <Navigate to=".." />} />
         </Routes>
       </main>

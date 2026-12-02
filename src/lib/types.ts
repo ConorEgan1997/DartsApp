@@ -1,7 +1,9 @@
 // Domain types. Rows mirror the Postgres tables in supabase/migrations.
 
 export type OutRule = 'double' | 'straight' | 'master';
-export type TieBreaker = 'points' | 'legDiff' | 'legsFor' | 'h2h';
+export type TieBreaker = 'points' | 'legDiff' | 'legsFor' | 'h2h' | 'avg';
+/** How the knockout is drawn: by group finishing order (classic), ranked by group record, or a random draw. */
+export type KoDraw = 'seeded' | 'ranked' | 'random';
 export type Role = 'scorer' | 'admin';
 
 /** A single dart. s = segment (0 miss, 1-20, 25 bull). m = multiplier (bull: 1 = 25, 2 = 50). */
@@ -31,6 +33,8 @@ export interface TournamentConfig {
   thirdPlace: boolean;
   plate: boolean;                // plate knockout for non-qualifiers
   seedingMethod: 'serpentine' | 'straight';
+  /** Knockout draw (default 'seeded') */
+  koDraw?: KoDraw;
   /** Handicaps: a player's own starting score (e.g. 401 instead of 501) */
   handicaps?: Record<string, number>;
   /** Board names, e.g. ['1','2','3'] (board caller) */
@@ -43,6 +47,8 @@ export interface TournamentConfig {
   callAlertMins?: number;
   /** Who the board caller asks to mark: loser / winner of the last match on that board, anyone free, or nobody */
   markerRule?: 'loser' | 'winner' | 'free' | 'none';
+  /** Night plan: start / finish-by times, arrivals and early leavers */
+  schedule?: import('./schedule').ScheduleConfig;
   /** Admin overrides of final group order: groupId -> ordered player ids */
   groupOrderOverride?: Record<string, string[]>;
 }
