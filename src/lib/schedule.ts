@@ -15,6 +15,10 @@ export interface ScheduleConfig {
   finishBy?: string;    // 'HH:MM'
   legMins?: number;     // minutes per leg if nothing has been played yet (default 4)
   restMins?: number;    // minimum rest between a player's matches (default 5)
+  /** 'spread': follow the fixture order with rest between a player's games (default);
+   *  'fast': get games out of the way as early as possible – no rest, back-to-back is fine,
+   *  players with the most games left go first so nobody holds up the end of the night */
+  style?: 'spread' | 'fast';
   players?: Record<string, PlayerTimes>;
   /** arrivals/leavers as they were when the fixture order was last replanned */
   replanSig?: string;
@@ -139,7 +143,8 @@ export function planNight(d: TournamentData, now = Date.now(), whatIf: PlanWhatI
   const M = model ?? modelFor(d, [], now);
   const changeover = M.field.changeover * 1000;
   const est = (p1: string | null, p2: string | null, bo: number, won?: [number, number]) => matchSeconds(M, p1, p2, bo, won);
-  const rest = (whatIf.restMins ?? sc.restMins ?? DEFAULT_REST_MINS) * MIN;
+  const fast = sc.style === 'fast';
+  const rest = (whatIf.restMins ?? (fast ? 0 : sc.restMins ?? DEFAULT_REST_MINS)) * MIN;
   let boards = (cfg.boards ?? []).filter((b) => !cfg.boardsOut?.includes(b));
   if (!boards.length) boards = ['1'];
   for (let i = 0; i < (whatIf.extraBoards ?? 0); i++) boards = [...boards, `+${i + 1}`];
@@ -279,9 +284,14 @@ export function planNight(d: TournamentData, now = Date.now(), whatIf: PlanWhatI
   //     schedule whose players have sat out at least one match – so each player's games are spread out.
   //     If every match would mean someone playing back-to-back, the best-rested one goes.
   const groupDurs = jobs.filter((j) => j.stage === 'group').map((j) => dur(j.bestOf, j.p1, j.p2));
-  const spacing = Math.max(rest, groupDurs.length ? groupDurs.reduce((a, b) => a + b, 0) / groupDurs.length : 0);
+  const spacing = fast ? 0 : Math.max(rest, groupDurs.length ? groupDurs.reduce((a, b) => a + b, 0) / groupDurs.length : 0);
+  // fast: whoever has the most games still to play goes first (they'd otherwise finish the night last)
+  const left = new Map<string, number>();
+  for (const j of jobs) if (!j.fixed) for (const p of [j.p1, j.p2]) if (p) left.set(p, (left.get(p) ?? 0) + 1);
+  // the busier player decides; between equals, the busier pair
+  const load = (j: Job) => { const a = j.p1 ? left.get(j.p1) ?? 0 : 0, b = j.p2 ? left.get(j.p2) ?? 0 : 0; return Math.max(a, b) * 100 + Math.min(a, b); };
   const restedFor = (j: Job, at: number) => Math.min(...[j.p1, j.p2].map((p) => (p && lastEnd.has(p) ? at - lastEnd.get(p)! : Infinity)));
-  const priority = (a: Job, b: Job) => stageRank(a) - stageRank(b) || leaveRank(a) - leaveRank(b) || a.ri - b.ri || a.order - b.order;
+  const priority = (a: Job, b: Job) => stageRank(a) - stageRank(b) || leaveRank(a) - leaveRank(b) || (fast ? load(b) - load(a) : 0) || a.ri - b.ri || a.order - b.order;
   let guard = 0;
   while (pending.length && guard++ < 5000) {
     const [board, t] = [...boardFree.entries()].sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0], undefined, { numeric: true }))[0];
@@ -299,6 +309,7 @@ export function planNight(d: TournamentData, now = Date.now(), whatIf: PlanWhatI
     const best = now_.find((x) => restedFor(x.j, rmin) >= spacing)
       ?? [...now_].sort((a, b) => restedFor(b.j, rmin) - restedFor(a.j, rmin) || priority(a.j, b.j))[0];
     place(best.j, board, best.r, best.r + dur(best.j.bestOf, best.j.p1, best.j.p2), 'planned');
+    for (const p of [best.j.p1, best.j.p2]) if (p) left.set(p, (left.get(p) ?? 1) - 1);
     pending = pending.filter((x) => x !== best!.j);
   }
   function stageRank(j: Job) { return j.stage === 'group' ? 0 : j.stage === 'ko' ? 1 : 2; }
@@ -352,7 +363,7 @@ export function suggestions(d: TournamentData, now = Date.now(), model?: Model) 
   if (pendingGroups && cfg.lengths.group >= 3) add('group', `Group matches best of ${cfg.lengths.group - 2} instead of ${cfg.lengths.group}`, { groupBestOf: cfg.lengths.group - 2 });
   if ((['R64', 'R32', 'R16', 'QF', 'SF'] as const).some((r) => (cfg.lengths[r] ?? 0) >= 3)) add('ko', 'Knockout rounds 2 legs shorter (final unchanged)', { koDelta: -2 });
   add('board', 'One more board', { extraBoards: 1 });
-  if ((cfg.schedule?.restMins ?? DEFAULT_REST_MINS) > 0) add('rest', 'No minimum rest between matches', { restMins: 0 });
+  if (cfg.schedule?.style !== 'fast' && (cfg.schedule?.restMins ?? DEFAULT_REST_MINS) > 0) add('rest', 'No minimum rest between matches', { restMins: 0 });
   return out.sort((a, b) => b.saves - a.saves);
 }
 

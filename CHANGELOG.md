@@ -13,6 +13,13 @@ The version is shown at the bottom of the home page (`Oche v1.0.0 · build abc12
    working until it has been run.
 4. Version bump: `1.0.x` for fixes, `1.x.0` for small features, with an entry below.
 
+## 1.4.0 – 2 December 2026
+
+- **Game order** on the Plan tab: *Spread games out* (as before) or *As fast as possible* – games go
+  on the moment a board is free, no rest, back-to-back for the same group or player is fine, and the
+  players with the most games left go first. The board caller follows the same setting. Markers
+  never hold a game up.
+
 ## 1.3.0 – 2 December 2026
 
 - **Replan fixtures:** when arrival or leave times change after the start, the Plan tab says so and

@@ -324,7 +324,7 @@ export class TournamentStore {
     if (!boards.length) return 0;
     this.releaseOrphanCalls(); // fixes matches stuck on boards that were removed
     const away = awayPlayers(this.cfg);
-    const patches = callMatches(this.data!.matches, boards, only, { markerRule: this.cfg.markerRule ?? 'loser', players: this.data!.entrants.map((e) => e.player_id).filter((p) => !away.has(p)), out: this.cfg.boardsOut, away, leave: leaveTimes(this.data!, this.cfg) });
+    const patches = callMatches(this.data!.matches, boards, only, { markerRule: this.cfg.markerRule ?? 'loser', players: this.data!.entrants.map((e) => e.player_id).filter((p) => !away.has(p)), out: this.cfg.boardsOut, away, leave: leaveTimes(this.data!, this.cfg), fast: this.cfg.schedule?.style === 'fast' });
     for (const { id, patch } of patches) this.queueOp({ kind: 'call', matchId: id, board: patch.board!, marker: patch.marker_player_id ?? null });
     return patches.length;
   }

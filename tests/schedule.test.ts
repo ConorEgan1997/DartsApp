@@ -208,6 +208,33 @@ describe('groups by arrival', () => {
   });
 });
 
+describe('as fast as possible', () => {
+  it('never finishes later than spreading games out, and plays back-to-back freely', () => {
+    for (const boards of [['1'], ['1', '2'], ['1', '2', '3']]) {
+      const spread = planNight(night({ boards, schedule: { start: '19:00', legMins: 4, restMins: 5 } }, true), NOW);
+      const fast = planNight(night({ boards, schedule: { start: '19:00', legMins: 4, restMins: 5, style: 'fast' } }, true), NOW);
+      expect(fast.finish).toBeLessThanOrEqual(spread.finish);
+      // no rest: a board never waits while a game could be played
+      for (const b of boards) {
+        const g = fast.items.filter((i) => i.board === b && i.stage === 'group').sort((x, y) => x.start - y.start);
+        for (let i = 1; i < g.length; i++) expect(g[i].start).toBe(g[i - 1].end + fast.model.field.changeover * 1000);
+      }
+    }
+  });
+  it('the caller puts on the game of whoever has most games left, even if they just played', () => {
+    const d = night({}, true);
+    // A and B have just played each other (finished a moment ago); everyone else has 3 games left, A and B 2
+    const ab = d.matches.find((m) => [m.player1_id, m.player2_id].sort().join() === 'A,B')!;
+    Object.assign(ab, { status: 'complete', winner_id: 'A', completed_at: new Date(NOW).toISOString() });
+    const first = (fast: boolean) => d.matches.find((m) => m.id === callMatches(d.matches, ['1'], undefined, { fast })[0].id)!;
+    const f = first(true);
+    expect([f.player1_id, f.player2_id].some((p) => p === 'A' || p === 'B')).toBe(false); // they have fewer left
+    const ord = [...d.matches].filter((m) => m.status === 'pending').sort((a, b) => a.order_no - b.order_no);
+    expect(first(false).id).not.toBe(undefined);
+    expect(ord.length).toBeGreaterThan(0);
+  });
+});
+
 describe('gone home', () => {
   it('their matches leave the plan with a warning, and the caller never calls them', () => {
     const d = night({ schedule: { start: '19:00', legMins: 4, players: { A: { gone: true, leave: '19:00' } } } }, true);

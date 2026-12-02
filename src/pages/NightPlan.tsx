@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom';
 import type { TournamentStore } from '../lib/store';
 import { attendanceSig, DEFAULT_LEG_MINS, DEFAULT_REST_MINS, groupOptions, modelFor, planNight, regroupBlocked, suggestions, type GroupOption, type Plan, type PlanItem } from '../lib/schedule';
 import { roundLabel } from '../lib/tournament';
-import { Button, Card, Field, Input, Modal, Pill, SectionTitle, cx, toastErr, toastOk, useConfirm } from '../components/ui';
+import { Button, Card, Field, Input, Modal, Pill, SectionTitle, Segmented, cx, toastErr, toastOk, useConfirm } from '../components/ui';
 
 /** 'today', 'tomorrow' or e.g. 'Sat 5 Dec' */
 function dayLabel(t: number) {
@@ -48,6 +48,14 @@ export default function NightPlan({ s }: { s: TournamentStore }) {
         </Field>
       </Card>
 
+      <Card className="space-y-2 p-4">
+        <div className="text-xs uppercase tracking-wide text-white/50">Game order</div>
+        <Segmented value={sc.style ?? 'spread'} onChange={(v) => s.setSchedule({ style: v })}
+          options={[{ value: 'spread', label: 'Spread games out' }, { value: 'fast', label: 'As fast as possible' }]} />
+        <p className="text-xs text-white/40">{(sc.style ?? 'spread') === 'fast'
+          ? 'Games go on the moment a board is free: no rest, back-to-back is fine (same group or player), and players with the most games left go first so nobody is left playing at the end. The board caller works the same way. Markers never hold a game up – someone free is asked to mark.'
+          : 'Follows the fixture order and gives players a rest between games when another game is ready; back-to-back only when nothing else can go on.'}</p>
+      </Card>
       <Summary s={s} plan={plan} tips={tips} finished={finished} />
       <HowItWorks s={s} plan={plan} />
       <Players s={s} plan={plan} />

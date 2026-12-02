@@ -428,7 +428,7 @@ export function chooseMarker(matches: Match[], match: Match, board: string, rule
  *  - give a rest: avoid players who finished one of the last few matches, when another match is available
  *  - otherwise follow the fixture order
  */
-export function callMatches(matches: Match[], boards: string[], onlyBoards?: string[], opts: { markerRule?: 'loser' | 'winner' | 'free' | 'none'; players?: string[]; out?: string[]; away?: Set<string>; leave?: Map<string, number> } = {}): { id: string; patch: Partial<Match> }[] {
+export function callMatches(matches: Match[], boards: string[], onlyBoards?: string[], opts: { markerRule?: 'loser' | 'winner' | 'free' | 'none'; players?: string[]; out?: string[]; away?: Set<string>; leave?: Map<string, number>; fast?: boolean } = {}): { id: string; patch: Partial<Match> }[] {
   const work = matches.map((m) => ({ ...m }));
   const patches: { id: string; patch: Partial<Match> }[] = [];
   const completed = work.filter((m) => m.status === 'complete' && m.completed_at && m.player1_id && m.player2_id)
@@ -444,7 +444,12 @@ export function callMatches(matches: Match[], boards: string[], onlyBoards?: str
     const tired = (m: Match) => (recent.has(m.player1_id!) || recent.has(m.player2_id!) ? 1 : 0);
     // players leaving early get their matches first (soonest leaver first)
     const leaving = (m: Match) => Math.min(opts.leave?.get(m.player1_id!) ?? Infinity, opts.leave?.get(m.player2_id!) ?? Infinity);
-    eligible.sort((a, b) => stageRank(a) - stageRank(b) || (leaving(a) === leaving(b) ? 0 : leaving(a) < leaving(b) ? -1 : 1) || tired(a) - tired(b) || koRound(a) - koRound(b) || a.order_no - b.order_no);
+    // fast: no resting – players with the most games left go first; otherwise rest anyone who just played
+    const left = new Map<string, number>();
+    if (opts.fast) for (const m of work) if (m.status === 'pending' && m.player1_id && m.player2_id) for (const p of [m.player1_id, m.player2_id]) left.set(p, (left.get(p) ?? 0) + 1);
+    const load = (m: Match) => { const a = left.get(m.player1_id!) ?? 0, b = left.get(m.player2_id!) ?? 0; return Math.max(a, b) * 100 + Math.min(a, b); };
+    eligible.sort((a, b) => stageRank(a) - stageRank(b) || (leaving(a) === leaving(b) ? 0 : leaving(a) < leaving(b) ? -1 : 1)
+      || (opts.fast ? load(b) - load(a) : tired(a) - tired(b)) || koRound(a) - koRound(b) || a.order_no - b.order_no);
     const pick = eligible[0];
     pick.board = board;
     pick.marker_player_id = chooseMarker(work, pick, board, opts.markerRule ?? 'loser', opts.players);
