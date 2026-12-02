@@ -8,7 +8,9 @@ export type Op =
   | { kind: 'insert'; table: string; rows: Record<string, any>[] }
   | { kind: 'update'; table: string; key: Record<string, any>; patch: Record<string, any> }
   | { kind: 'remove'; table: string; key: Record<string, any> }
-  | { kind: 'release'; matchId: string };
+  | { kind: 'release'; matchId: string }
+  /** Board caller: put a match on a board. Checked on the server so two devices can't call clashing matches. */
+  | { kind: 'call'; matchId: string; board: string; marker: string | null; force?: boolean };
 
 export interface QueuedOp { id: string; op: Op; tries: number }
 

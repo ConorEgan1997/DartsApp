@@ -213,7 +213,7 @@ all scoring happens there. This works for ordinary tournaments too, so it can be
 
 ## Build order
 
-0. **Board iPads** (useful for every tournament, so first) plus atomic calling, `called_at` alerts and
+0. ✅ **Built (Dec 2026)** – **Board iPads** (useful for every tournament, so first) plus atomic calling, `called_at` alerts and
    walkover/void results.
 1. **Accounts and roles** (sign-in, player profile linking, admin-only attendance, audit log).
 2. Seasons and nights, season settings, season table.

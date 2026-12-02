@@ -1,6 +1,6 @@
 // Player statistics, computed only from stored visits/darts.
 import { replayMatch, threeDartAvg, type MatchState } from './scoring';
-import type { LegRow, Match, Tournament, Visit } from './types';
+import { notPlayed, type LegRow, type Match, type Tournament, type Visit } from './types';
 
 export interface PlayerStats {
   playerId: string;
@@ -61,6 +61,7 @@ export function computeStats(inputs: MatchInput[], legs: LegRow[], visits: Visit
   for (const { match, tournament } of inputs) {
     if (!match.player1_id || !match.player2_id) continue;
     if (!opts.includeHandicap && isHandicapMatch(match, tournament.config)) continue;
+    if (notPlayed(match)) continue; // walkovers and voids: no darts count
     const mv = visitsByMatch.get(match.id) ?? [];
     if (!mv.length && match.status !== 'complete') continue;
     const st = stateFor(match, tournament, legs, mv);
@@ -137,7 +138,7 @@ export function headToHead(playerId: string, inputs: MatchInput[], legs: LegRow[
   const byOpp = new Map<string, MatchInput[]>();
   for (const i of inputs) {
     const m = i.match;
-    if (m.status !== 'complete' || !m.player1_id || !m.player2_id || !m.winner_id) continue;
+    if (m.status !== 'complete' || !m.player1_id || !m.player2_id || !m.winner_id || notPlayed(m)) continue;
     if (m.player1_id !== playerId && m.player2_id !== playerId) continue;
     const opp = m.player1_id === playerId ? m.player2_id : m.player1_id;
     if (!byOpp.has(opp)) byOpp.set(opp, []);

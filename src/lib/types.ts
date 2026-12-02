@@ -37,6 +37,10 @@ export interface TournamentConfig {
   boards?: string[];
   /** Automatically call the next match to a board when it frees up */
   autoCall?: boolean;
+  /** Boards temporarily out of use (broken board, dead iPad…): the caller skips them */
+  boardsOut?: string[];
+  /** Warn in the command centre when a called match hasn't started after this many minutes (default 5) */
+  callAlertMins?: number;
   /** Who the board caller asks to mark: loser / winner of the last match on that board, anyone free, or nobody */
   markerRule?: 'loser' | 'winner' | 'free' | 'none';
   /** Admin overrides of final group order: groupId -> ordered player ids */
@@ -97,7 +101,14 @@ export interface Match {
   marker_seen_at?: string | null;
   /** The player the board caller has asked to mark this match */
   marker_player_id?: string | null;
+  /** When the match was called to its board (set by the board caller) */
+  called_at?: string | null;
+  /** How the result came about: played, awarded without playing (walkover) or void (counts for nothing) */
+  result_type?: ResultType | null;
 }
+export type ResultType = 'played' | 'walkover' | 'void';
+/** True for a walkover or void: the result isn't from darts thrown, so it never counts in stats, ratings or head-to-head. */
+export const notPlayed = (m: Pick<Match, 'result_type'>) => !!m.result_type && m.result_type !== 'played';
 
 /** Records who started a leg when it was decided by a fresh bull-up (deciding leg). */
 export interface LegRow {

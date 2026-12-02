@@ -12,11 +12,13 @@ import TvMode from './pages/TvMode';
 import TvJoin from './pages/TvJoin';
 import Rankings from './pages/Rankings';
 import CommandCentre from './pages/CommandCentre';
+import Kiosk, { BoardPair, KioskGuard } from './pages/Kiosk';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <Providers>
       <HashRouter>
+        <KioskGuard />
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/new" element={<CreateTournament />} />
@@ -28,6 +30,8 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
           <Route path="/tv/:code" element={<TvJoin />} />
           <Route path="/rankings" element={<Rankings />} />
           <Route path="/t/:id/control" element={<CommandCentre />} />
+          <Route path="/board/:code/:board" element={<BoardPair />} />
+          <Route path="/t/:id/board/:board" element={<Kiosk />} />
           <Route path="/t/:id/*" element={<TournamentLayout />} />
         </Routes>
       </HashRouter>

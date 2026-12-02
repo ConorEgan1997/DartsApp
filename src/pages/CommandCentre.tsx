@@ -14,6 +14,8 @@ import { Logo } from '../components/Logo';
 import { Button, Card, Modal, Pill, Segmented, Select, Spinner, cx, toastOk, useConfirm } from '../components/ui';
 import { MatchEditor } from './MatchesPage';
 import { InviteSheet } from './TournamentLayout';
+import { QR } from '../components/QR';
+import { boardLink } from '../lib/kiosk';
 
 /** True on phone-width screens (only one layout is rendered, never both). */
 function useNarrow() {
@@ -53,6 +55,7 @@ function Centre({ s }: { s: TournamentStore }) {
   const [editBoard, setEditBoard] = useState<string | null>(null);
   const [editMatch, setEditMatch] = useState<Match | null>(null);
   const [invite, setInvite] = useState(false);
+  const [ipads, setIpads] = useState(false);
 
   const queue = useMemo(() => buildQueue(d), [s.version]);
   const rows = useMemo(() => playerRows(d), [s.version]);
@@ -68,6 +71,7 @@ function Centre({ s }: { s: TournamentStore }) {
     if (a.action === 'call' && a.board) { const n = s.callBoards([a.board]); toastOk(n ? `Board ${a.board} called` : 'Nothing ready for that board'); }
     else if (a.action === 'knockout') genKo();
     else if (a.action === 'groups') nav(`/t/${s.id}/groups`);
+    else if (a.action === 'skip' && a.matchId) { s.skipCall(a.matchId); toastOk(`Moved to the back of the queue${s.cfg.autoCall ? ` – Board ${a.board} called again` : ''}`); }
     else if (a.matchId) nav(`/t/${s.id}/match/${a.matchId}`);
   };
 
@@ -112,6 +116,7 @@ function Centre({ s }: { s: TournamentStore }) {
               </>
             )}
             <Button className="px-3 py-1.5" onClick={() => setInvite(true)}>Invite & TV</Button>
+            {!noBoards && <Button className="px-3 py-1.5" onClick={() => setIpads(true)}>Board iPads</Button>}
             <Link to={`/t/${s.id}/tv`} title="TV mode" className="hidden rounded-lg bg-board-700 px-3 py-1.5 hover:bg-board-600 md:inline-block">📺</Link>
             <span className="hidden font-display text-lg tabular text-white/70 lg:inline">{new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}</span>
           </div>
@@ -151,6 +156,7 @@ function Centre({ s }: { s: TournamentStore }) {
         {editMatch && <MatchEditor s={s} m={editMatch} onClose={() => setEditMatch(null)} />}
       </Modal>
       <Modal open={invite} onClose={() => setInvite(false)} title="Invite & TV"><InviteSheet code={d.tournament.code} name={d.tournament.name} /></Modal>
+      <Modal open={ipads} onClose={() => setIpads(false)} title="Board iPads"><BoardDevices s={s} /></Modal>
     </div>
   );
 }
@@ -178,7 +184,7 @@ function AlertsStrip({ alerts, onRun }: { alerts: Alert[]; onRun: (a: Alert) => 
           <span className="min-w-0 flex-1">{a.text}</span>
           {(a.action || a.matchId) && a.action !== 'summary' && (
             <button onClick={() => onRun(a)} className="shrink-0 rounded-lg bg-white/10 px-2.5 py-1 text-xs font-semibold text-white hover:bg-white/20">
-              {a.action === 'call' ? 'Call now' : a.action === 'knockout' ? 'Generate' : a.action === 'groups' ? 'Open groups' : 'Open'}
+              {a.action === 'call' ? 'Call now' : a.action === 'knockout' ? 'Generate' : a.action === 'groups' ? 'Open groups' : a.action === 'skip' ? 'Skip' : 'Open'}
             </button>
           )}
         </div>
@@ -203,17 +209,22 @@ function BoardWall({ s, boards, queue, now, onEdit }: { s: TournamentStore; boar
 function BoardTile({ s, board, live, called, queue, now, onEdit }: { s: TournamentStore; board: string | null; live?: Match; called?: Match; queue: QueueItem[]; now: number; onEdit: () => void }) {
   const m = live ?? called;
   const [pick, setPick] = useState('');
+  const out = !!board && !!s.cfg.boardsOut?.includes(board);
   const ready = queue.filter((q) => q.ready);
   const st = live ? s.state(live) : null;
   const silent = live?.marker_seen_at ? now - Date.parse(live.marker_seen_at) > 120_000 : false;
   const markerText = live ? (live.marker_id ? `${live.marker_name ?? 'a phone'}${silent ? ` · silent ${ago(live.marker_seen_at, now)}` : ''}` : 'nobody yet') : called?.marker_player_id ? s.name(called.marker_player_id) : '—';
   return (
     <div data-board={board ?? ''} className={cx('rounded-xl border p-3', live ? (silent || !live.marker_id ? 'border-flight-500/50 bg-flight-500/5' : 'border-oche-500/50 bg-oche-500/5') : called ? 'border-amber-400/40 bg-amber-400/5' : 'border-dashed border-white/15 bg-board-950/40')}>
-      <div className="mb-1 flex items-center gap-2">
+      <div className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 whitespace-nowrap">
         <span className="font-display text-2xl font-extrabold leading-none text-oche-400">{board ?? '–'}</span>
         <span className="text-[10px] uppercase tracking-widest text-white/40">{board ? 'Board' : 'No board'}</span>
         <span className="flex-1" />
-        {live ? <Pill tone="green">Live {ago(live.started_at, now)}</Pill> : called ? <Pill tone="amber">Called</Pill> : <Pill>Free</Pill>}
+        {live ? <Pill tone="green">Live {ago(live.started_at, now)}</Pill> : called ? <Pill tone="amber">Called{called.called_at ? ` ${ago(called.called_at, now)}` : ''}</Pill> : out ? <Pill tone="red">Out of use</Pill> : <Pill>Free</Pill>}
+        {board && !live && (
+          <button onClick={() => { s.setBoardOut(board, !out); toastOk(out ? `Board ${board} back in use` : `Board ${board} out of use – the caller will skip it`); }}
+            className="rounded-md bg-board-700 px-2 py-0.5 text-[11px] text-white/70 hover:text-white">{out ? 'Back in use' : 'Out of use'}</button>
+        )}
         {board && <button onClick={onEdit} className="rounded-md bg-board-700 px-2 py-0.5 text-[11px] text-white/70 hover:text-white">Change</button>}
       </div>
       {m ? (
@@ -229,6 +240,8 @@ function BoardTile({ s, board, live, called, queue, now, onEdit }: { s: Tourname
           ))}
           <div className={cx('mt-1 truncate text-xs', live && (silent || !live.marker_id) ? 'text-flight-400' : 'text-white/50')}>✎ {markerText}</div>
         </Link>
+      ) : out ? (
+        <p className="mt-1 text-xs text-white/40">Skipped by the board caller until it's back in use.</p>
       ) : board ? (
         <div className="mt-1 space-y-1.5">
           {ready.length ? (
@@ -350,5 +363,39 @@ function ResultsPanel({ s }: { s: TournamentStore }) {
         </div>
       )}
     </Panel>
+  );
+}
+
+/** Pair a tablet to each board: it scans the QR (or opens the link) and becomes that board's scorer. */
+function BoardDevices({ s }: { s: TournamentStore }) {
+  const boards = s.cfg.boards ?? [];
+  const [b, setB] = useState(boards[0] ?? '');
+  const link = boardLink(s.t.code, b);
+  const ms = s.data!.matches;
+  const onBoard = (x: string) => ms.find((m) => m.board === x && m.status === 'live' && m.marker_id && (m.marker_name ?? '') === `Board ${x}`);
+  return (
+    <div className="space-y-3 text-sm">
+      <p className="text-white/60">Each board can have its own iPad (or any tablet) that stays at the board and does all the scoring there. Open this on the tablet once; it locks to that board until someone enters the admin PIN.</p>
+      <div className="flex flex-wrap gap-1.5">
+        {boards.map((x) => (
+          <button key={x} onClick={() => setB(x)} className={cx('rounded-lg px-3 py-1.5 font-semibold', x === b ? 'bg-oche-500 text-board-950' : 'bg-board-700 text-white/70')}>
+            {x}{onBoard(x) ? ' ●' : ''}
+          </button>
+        ))}
+      </div>
+      {b && (
+        <div className="flex flex-col items-center gap-2 rounded-xl bg-board-800 p-3">
+          <div className="font-display text-xl font-bold">Board {b}</div>
+          <QR text={link} size={200} />
+          <button className="break-all text-xs text-oche-400 underline" onClick={() => { navigator.clipboard?.writeText(link); toastOk('Link copied'); }}>{link}</button>
+        </div>
+      )}
+      <ul className="list-disc space-y-1 pl-5 text-xs text-white/50">
+        <li>● = that board's iPad is scoring a live match right now.</li>
+        <li>On iPad: add it to the Home Screen, set Auto-Lock to Never, and use Guided Access (Settings → Accessibility) so it stays in the app.</li>
+        <li>If an iPad dies, open the same link on a spare: the match carries on from the last saved score (an admin may need to take over the marking).</li>
+        <li>Phones can still watch every board live; while the iPad is marking, they can't score that match.</li>
+      </ul>
+    </div>
   );
 }

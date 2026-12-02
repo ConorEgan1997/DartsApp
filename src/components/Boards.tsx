@@ -45,7 +45,7 @@ export function BoardsPanel({ s }: { s: TournamentStore }) {
                     <div className="text-xs text-white/50">{stageOf(s, m)} · {live ? <>Live · legs {m.p1_legs}–{m.p2_legs}{st?.currentLeg ? ` · ${st.currentLeg.remaining[m.player1_id!]}–${st.currentLeg.remaining[m.player2_id!]}` : ''}</> : 'Called – waiting to start'}</div>
                     {markerLabel && <div className="text-xs text-white/60">✎ Marker: <b className="text-white/80">{markerLabel}</b></div>}
                   </Link>
-                ) : <div className="flex-1 text-sm text-white/40">Free</div>}
+                ) : <div className="flex-1 text-sm text-white/40">{s.cfg.boardsOut?.includes(board) ? 'Out of use' : 'Free'}</div>}
                 <div className="flex flex-col items-end gap-1">
                   {live ? <Pill tone="green">Live</Pill> : called ? <Pill tone="amber">Called</Pill> : null}
                   <button onClick={() => setEditing(board)} className="rounded-md bg-board-700 px-2 py-0.5 text-[11px] text-white/70 hover:text-white">Change</button>
@@ -90,7 +90,8 @@ export function BoardCallSheet({ s, board, onDone }: { s: TournamentStore; board
       return onDone();
     }
     if (called && called.id !== matchId) s.updateMatch(called.id, { board: null, marker_player_id: null });
-    if (chosen) s.updateMatch(chosen.id, { board, marker_player_id: marker || null });
+    if (chosen && chosen.id === called?.id) s.updateMatch(chosen.id, { marker_player_id: marker || null });
+    else if (chosen) s.callTo(chosen.id, board, marker || null);
     toastOk(chosen ? `Board ${board}: ${s.name(chosen.player1_id)} v ${s.name(chosen.player2_id)}` : `Board ${board} is free`);
     onDone();
   };
@@ -214,6 +215,13 @@ export function BoardsEditor({ s }: { s: TournamentStore }) {
               <option value="none">Don't ask anyone</option>
             </Select>
             <span className="text-xs text-white/40">If that player is busy (playing or marking elsewhere), someone free is asked instead. Change any call from the Boards panel.</span>
+          </label>
+          <label className="block">
+            <span className="text-sm">Warn when a called match hasn't started after</span>
+            <Select className="mt-1 w-full" value={String(s.cfg.callAlertMins ?? 5)} onChange={(e) => s.updateConfig({ callAlertMins: Number(e.target.value) })}>
+              {[3, 5, 8, 10, 15].map((n) => <option key={n} value={n}>{n} minutes</option>)}
+            </Select>
+            <span className="text-xs text-white/40">Shows in the command centre with a one-tap Skip (the match goes to the back of the queue).</span>
           </label>
           <button type="button" className="w-full rounded-xl bg-oche-500 px-4 py-2.5 text-sm font-semibold text-board-950" onClick={() => { const n = s.callBoards(); toastOk(n ? `Called ${n} match${n > 1 ? 'es' : ''}` : 'No free boards or no matches ready'); }}>Call matches to free boards now</button>
         </>

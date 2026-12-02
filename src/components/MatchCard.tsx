@@ -16,7 +16,7 @@ export function MatchCard({ s, m, showRound, compact }: { s: TournamentStore; m:
         <span className={cx('h-1.5 w-1.5 rounded-full', throwing ? 'bg-oche-400' : 'bg-transparent')} />
         <span className={cx('flex-1 truncate', won && 'font-semibold text-white')}>{s.name(pid)}</span>
         {rem && pid && <span className="font-display text-sm text-white/50 tabular w-9 text-right">{rem[pid]}</span>}
-        <span className={cx('w-6 text-right font-display text-xl tabular', won && 'text-oche-400')}>{m.status === 'pending' ? '' : legs}</span>
+        <span className={cx('w-6 text-right font-display text-xl tabular', won && 'text-oche-400')}>{m.status === 'pending' || m.result_type === 'void' ? '' : legs}</span>
       </div>
     );
   };
@@ -30,7 +30,7 @@ export function MatchCard({ s, m, showRound, compact }: { s: TournamentStore; m:
         <span className="flex-1" />
         {m.status !== 'complete' && s.markerFresh(m) && <span className="truncate text-white/50">✎ {s.isMarker(m) ? 'You' : m.marker_name}</span>}
         {m.status === 'live' && <Pill tone="green">Live</Pill>}
-        {m.status === 'complete' && <Pill>Final</Pill>}
+        {m.status === 'complete' && <Pill tone={m.result_type === 'walkover' || m.result_type === 'void' ? 'amber' : 'default'}>{m.result_type === 'walkover' ? 'Walkover' : m.result_type === 'void' ? 'Void' : 'Final'}</Pill>}
       </div>
       {row(m.player1_id, m.p1_legs)}
       {row(m.player2_id, m.p2_legs)}

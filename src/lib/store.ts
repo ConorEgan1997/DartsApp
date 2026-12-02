@@ -5,8 +5,8 @@ import { backend, keyOf, memberships, type Row, type Table } from './backend';
 import { Outbox, type Op } from './outbox';
 import { evalVisit, type MatchState } from './scoring';
 import { stateFor } from './stats';
-import { blankMatch, buildGroupFixtures, buildKnockout, callMatches, chooseMarker, finalMatch, groupName, progressBracket, shuffleGroupFixtures, uid } from './tournament';
-import type { Dart, Match, Player, TournamentConfig, TournamentData, Visit } from './types';
+import { backOfQueue, blankMatch, buildGroupFixtures, buildKnockout, callMatches, chooseMarker, finalMatch, groupName, progressBracket, resultPatch, shuffleGroupFixtures, uid } from './tournament';
+import { notPlayed, type Dart, type Match, type Player, type TournamentConfig, type TournamentData, type Visit } from './types';
 
 type Listener = () => void;
 const tableKey: Record<Exclude<Table, 'tournaments'>, keyof TournamentData> = {
@@ -28,7 +28,8 @@ export class TournamentStore {
       onChange: () => this.emit(),
       onRejected: (_op, e) => {
         const msg = e?.message || String(e);
-        toast(/row-level security|Only the marker|permission denied/i.test(msg) ? "Not saved: this phone isn't allowed to change that (not the marker any more?)" : msg);
+        toast(/row-level security|Only the marker|permission denied/i.test(msg) ? "Not saved: this phone isn't allowed to change that (not the marker any more?)"
+          : /result_type|called_at/.test(msg) ? 'Not saved: run setup part 7 in Supabase first (walkovers, voids and call times)' : msg);
         this.reload();
       },
       online: () => typeof navigator === 'undefined' || navigator.onLine,
@@ -61,7 +62,21 @@ export class TournamentStore {
     if (op.kind === 'update') return backend.update(op.table as Table, op.key, op.patch);
     if (op.kind === 'remove') return backend.remove(op.table as Table, op.key);
     if (op.kind === 'release') return backend.releaseMatch(op.matchId);
+    if (op.kind === 'call') {
+      const r = await backend.callMatch(op.matchId, op.board, op.marker, !!op.force);
+      if (r !== 'ok') this.callClash(op.board, !!op.force);
+    }
   };
+  /** Another device called that board (or that match) a moment earlier: catch up, then try the board again. */
+  private clashes = new Map<string, number[]>();
+  private async callClash(board: string, manual: boolean) {
+    await this.reload();
+    if (manual) { toast("That match can't go on the board any more (already started or moved)"); return; }
+    const now = Date.now();
+    const recent = (this.clashes.get(board) ?? []).filter((t) => now - t < 15_000);
+    this.clashes.set(board, [...recent, now]);
+    if (recent.length < 3 && this.cfg.autoCall) this.callBoards([board]);
+  }
   /** Wait for queued saves, but never hang the caller when offline. */
   settle(ms = 4000) { return Promise.race([this.outbox.whenIdle(), new Promise<void>((r) => setTimeout(r, ms))]); }
 
@@ -132,6 +147,7 @@ export class TournamentStore {
   private applyOp(op: Op) {
     if (!this.data) return;
     if (op.kind === 'release') { const m = this.match(op.matchId); if (m) this.apply('matches', 'UPDATE', { ...m, marker_id: null, marker_name: null, marker_seen_at: null }); return; }
+    if (op.kind === 'call') { const m = this.match(op.matchId); if (m && m.status === 'pending') this.apply('matches', 'UPDATE', { ...m, board: op.board, marker_player_id: op.marker, called_at: new Date().toISOString() }); return; }
     const table = op.table as Table;
     if (op.kind === 'insert') { op.rows.forEach((r) => this.apply(table, 'INSERT', r)); return; }
     if (table === 'tournaments') { if (op.kind === 'update') this.apply(table, 'UPDATE', op.patch); return; }
@@ -263,16 +279,60 @@ export class TournamentStore {
   callBoards(only?: string[]) {
     const boards = this.cfg.boards ?? [];
     if (!boards.length) return 0;
-    const patches = callMatches(this.data!.matches, boards, only, { markerRule: this.cfg.markerRule ?? 'loser', players: this.data!.entrants.map((e) => e.player_id) });
-    for (const { id, patch } of patches) this.updateMatch(id, patch);
+    const patches = callMatches(this.data!.matches, boards, only, { markerRule: this.cfg.markerRule ?? 'loser', players: this.data!.entrants.map((e) => e.player_id), out: this.cfg.boardsOut });
+    for (const { id, patch } of patches) this.queueOp({ kind: 'call', matchId: id, board: patch.board!, marker: patch.marker_player_id ?? null });
     return patches.length;
   }
 
-  /** Call one particular match to a board, choosing a marker by the tournament's rule. */
-  callTo(matchId: string, board: string) {
+  /** A called match whose players haven't turned up: back of the queue, and the board gets the next match. */
+  skipCall(matchId: string) {
+    const m = this.match(matchId);
+    if (!m || m.status !== 'pending' || !m.board) return;
+    const board = m.board;
+    this.updateMatch(matchId, { board: null, marker_player_id: null, order_no: backOfQueue(this.data!.matches) });
+    if (m.marker_id) this.releaseMatch(matchId); // a board iPad may have picked it up already
+    if (this.cfg.autoCall) this.callBoards([board]);
+  }
+
+  /** Take a board out of use (broken, iPad dead…) or bring it back. */
+  async setBoardOut(board: string, out: boolean) {
+    const now = new Set(this.cfg.boardsOut ?? []);
+    if (out) now.add(board); else now.delete(board);
+    await this.updateConfig({ boardsOut: [...now] });
+    if (out) {
+      // a match called there but not started goes back to the queue (keeps its place)
+      for (const m of this.data!.matches.filter((m) => m.board === board && m.status === 'pending' && !m.bull_up_winner_id && !m.bull_up_skipped)) {
+        this.updateMatch(m.id, { board: null, marker_player_id: null });
+        if (m.marker_id) this.releaseMatch(m.id);
+      }
+      if (this.cfg.autoCall) this.callBoards();
+    } else if (this.cfg.autoCall) this.callBoards([board]);
+  }
+
+  /** Award a match without it being (fully) played, or void it. Admin only. */
+  awardResult(matchId: string, kind: 'walkover' | 'void', winner: string | null) {
     const m = this.match(matchId)!;
-    const marker = chooseMarker(this.data!.matches, m, board, this.cfg.markerRule ?? 'loser', this.data!.entrants.map((e) => e.player_id));
-    this.updateMatch(matchId, { board, marker_player_id: marker });
+    if (kind === 'void' && m.stage !== 'group') throw new Error('A knockout match needs a winner – award it as a walkover instead');
+    const board = m.board;
+    this.updateMatch(matchId, resultPatch(m, kind, winner));
+    if (m.marker_id) this.releaseMatch(matchId);
+    if (m.stage !== 'group') { this.progress(); this.syncTournamentWinner(); }
+    if (this.cfg.autoCall && board) this.callBoards([board]);
+  }
+  /** Undo a walkover / void: the result goes back to whatever the darts say. */
+  reinstate(matchId: string) {
+    this.updateMatch(matchId, { result_type: 'played' });
+    const m = this.match(matchId)!;
+    if (!m.bull_up_winner_id && !m.bull_up_skipped) this.updateMatch(matchId, { status: 'pending', winner_id: null, p1_legs: 0, p2_legs: 0, completed_at: null });
+    else this.syncMatch(matchId);
+    if (m.stage !== 'group') { this.progress(); this.syncTournamentWinner(); }
+  }
+
+  /** Call one particular match to a board, choosing a marker by the tournament's rule. */
+  callTo(matchId: string, board: string, chosenMarker?: string | null) {
+    const m = this.match(matchId)!;
+    const marker = chosenMarker !== undefined ? chosenMarker : chooseMarker(this.data!.matches, m, board, this.cfg.markerRule ?? 'loser', this.data!.entrants.map((e) => e.player_id));
+    this.queueOp({ kind: 'call', matchId, board, marker, force: true });
   }
 
   /** Randomise unplayed group fixtures (order, round, who's listed first). Groups are untouched. */
@@ -390,7 +450,8 @@ export class TournamentStore {
   resetMatch(matchId: string) {
     for (const v of this.data!.visits.filter((v) => v.match_id === matchId)) this.remove('visits', { id: v.id });
     for (const l of this.data!.legs.filter((l) => l.match_id === matchId)) this.remove('legs', { id: l.id });
-    this.updateMatch(matchId, { status: 'pending', bull_up_winner_id: null, bull_up_skipped: false, winner_id: null, p1_legs: 0, p2_legs: 0, started_at: null, completed_at: null });
+    const m = this.match(matchId)!;
+    this.updateMatch(matchId, { status: 'pending', bull_up_winner_id: null, bull_up_skipped: false, winner_id: null, p1_legs: 0, p2_legs: 0, started_at: null, completed_at: null, ...(notPlayed(m) ? { result_type: 'played' as const } : {}) });
     this.releaseMatch(matchId); // frees the marker so the match can start again cleanly
     this.progress();
     this.syncTournamentWinner();
@@ -399,6 +460,7 @@ export class TournamentStore {
   /** Store the derived match result (legs, status, winner) on the match row. */
   syncMatch(matchId: string) {
     const m = this.match(matchId)!;
+    if (notPlayed(m)) { if (m.stage !== 'group') { this.progress(); this.syncTournamentWinner(); } return; } // walkover / void stands
     const st = this.state(m);
     const patch: Partial<Match> = {
       p1_legs: st.legsWon[m.player1_id!] ?? 0, p2_legs: st.legsWon[m.player2_id!] ?? 0,

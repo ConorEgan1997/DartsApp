@@ -1,11 +1,11 @@
 // Command centre logic: the queue (with why a match can't go yet), player status and alerts.
-import { busyPlayers, groupStageComplete, groupTable } from './tournament';
+import { busyPlayers, groupStageComplete, groupTable, koRound, staleCalls } from './tournament';
 import type { Match, TournamentData } from './types';
 
 export interface QueueItem { match: Match; ready: boolean; reason: string | null }
 export type PlayerState = 'playing' | 'called' | 'marking' | 'waiting' | 'done';
 export interface PlayerRow { playerId: string; state: PlayerState; board: string | null; matchId: string | null; lastFinished: string | null; left: number }
-export interface Alert { id: string; level: 'warn' | 'action' | 'info'; text: string; action?: 'call' | 'knockout' | 'summary' | 'groups'; board?: string; matchId?: string }
+export interface Alert { id: string; level: 'warn' | 'action' | 'info'; text: string; action?: 'call' | 'knockout' | 'summary' | 'groups' | 'skip'; board?: string; matchId?: string }
 
 const playing = (m: Match) => !!m.player1_id && !!m.player2_id;
 const name = (d: TournamentData, id: string | null | undefined) => d.players.find((p) => p.id === id)?.name ?? '?';
@@ -24,7 +24,7 @@ export function buildQueue(d: TournamentData): QueueItem[] {
   }
   return ms
     .filter((m) => m.status === 'pending' && !m.board && playing(m))
-    .sort((a, b) => (a.stage === 'group' ? 0 : 1) - (b.stage === 'group' ? 0 : 1) || a.round_index - b.round_index || a.order_no - b.order_no)
+    .sort((a, b) => (a.stage === 'group' ? 0 : 1) - (b.stage === 'group' ? 0 : 1) || koRound(a) - koRound(b) || a.order_no - b.order_no)
     .map((m) => {
       const r = where.get(m.player1_id!) ?? where.get(m.player2_id!) ?? null;
       return { match: m, ready: !r, reason: r };
@@ -64,9 +64,13 @@ export function buildAlerts(d: TournamentData, now = Date.now(), opts: { offline
       out.push({ id: 'silent-' + m.id, level: 'warn', text: `${where}: marker ${m.marker_name ?? ''} hasn't been seen for ${mins >= 60 ? 'over an hour' : `${mins} min`} – their phone may have died`, matchId: m.id, board: m.board ?? undefined });
     }
   }
+  for (const m of staleCalls(ms, now, cfg.callAlertMins ?? 5)) {
+    const mins = Math.floor((now - Date.parse(m.called_at!)) / 60_000);
+    out.push({ id: 'stale-' + m.id, level: 'warn', text: `Board ${m.board}: ${name(d, m.player1_id)} v ${name(d, m.player2_id)} called ${mins >= 60 ? 'over an hour' : `${mins} min`} ago and not started`, action: 'skip', matchId: m.id, board: m.board ?? undefined });
+  }
   if (d.tournament.status === 'groups' || d.tournament.status === 'knockout') {
     const ready = buildQueue(d).filter((q) => q.ready);
-    for (const b of boards) {
+    for (const b of boards.filter((x) => !cfg.boardsOut?.includes(x))) {
       const busy = ms.some((m) => m.board === b && playing(m) && (m.status === 'live' || m.status === 'pending'));
       if (busy) continue;
       if (ready.length) out.push({ id: 'free-' + b, level: 'action', text: `Board ${b} is free – ${ready.length} match${ready.length > 1 ? 'es' : ''} ready to call`, action: 'call', board: b });

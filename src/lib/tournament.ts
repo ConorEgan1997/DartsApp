@@ -86,11 +86,11 @@ export interface TableRow {
 
 export function groupTable(groupId: string, data: Pick<TournamentData, 'entrants' | 'matches'>, cfg: TournamentConfig): TableRow[] {
   const ids = data.entrants.filter((e) => e.group_id === groupId).sort((a, b) => a.group_pos - b.group_pos).map((e) => e.player_id);
-  const ms = data.matches.filter((m) => m.stage === 'group' && m.group_id === groupId && m.status === 'complete');
+  const ms = data.matches.filter((m) => m.stage === 'group' && m.group_id === groupId && m.status === 'complete' && m.result_type !== 'void');
   const rows = new Map<string, TableRow>(ids.map((id) => [id, { playerId: id, played: 0, won: 0, lost: 0, legsFor: 0, legsAgainst: 0, legDiff: 0, points: 0, position: 0, tied: false }]));
   for (const m of ms) {
     const a = rows.get(m.player1_id!), b = rows.get(m.player2_id!);
-    if (!a || !b) continue;
+    if (!a || !b || m.result_type === 'void' || !m.winner_id) continue; // void matches count for nothing
     a.played++; b.played++;
     a.legsFor += m.p1_legs; a.legsAgainst += m.p2_legs;
     b.legsFor += m.p2_legs; b.legsAgainst += m.p1_legs;
@@ -332,6 +332,9 @@ export function shuffleGroupFixtures(matches: Match[], groups: Group[], random: 
 }
 
 // ---------------------------------------------------------------- board caller
+/** Group fixtures go in fixture order (order_no, which the queue arrows and Skip change); knockout rounds go in round order. */
+export const koRound = (m: Match) => (m.stage === 'group' ? 0 : m.round_index);
+
 /** A match is "on" a board when it's live there, or called there and waiting to start. */
 export const boardBusy = (matches: Match[], board: string) =>
   matches.some((m) => m.board === board && (m.status === 'live' || (m.status === 'pending' && !!m.player1_id && !!m.player2_id)));
@@ -388,7 +391,7 @@ export function chooseMarker(matches: Match[], match: Match, board: string, rule
  *  - give a rest: avoid players who finished one of the last few matches, when another match is available
  *  - otherwise follow the fixture order
  */
-export function callMatches(matches: Match[], boards: string[], onlyBoards?: string[], opts: { markerRule?: 'loser' | 'winner' | 'free' | 'none'; players?: string[] } = {}): { id: string; patch: Partial<Match> }[] {
+export function callMatches(matches: Match[], boards: string[], onlyBoards?: string[], opts: { markerRule?: 'loser' | 'winner' | 'free' | 'none'; players?: string[]; out?: string[] } = {}): { id: string; patch: Partial<Match> }[] {
   const work = matches.map((m) => ({ ...m }));
   const patches: { id: string; patch: Partial<Match> }[] = [];
   const completed = work.filter((m) => m.status === 'complete' && m.completed_at && m.player1_id && m.player2_id)
@@ -396,17 +399,33 @@ export function callMatches(matches: Match[], boards: string[], onlyBoards?: str
   const recent = new Set(completed.slice(0, Math.max(1, boards.length)).flatMap((m) => [m.player1_id!, m.player2_id!]));
   const stageRank = (m: Match) => (m.stage === 'group' ? 0 : 1);
   for (const board of onlyBoards ?? boards) {
-    if (!boards.includes(board) || boardBusy(work, board)) continue;
+    if (!boards.includes(board) || opts.out?.includes(board) || boardBusy(work, board)) continue;
     const { playing, marking } = busyPlayers(work);
     const busy = new Set([...playing, ...marking]); // a player marking elsewhere can't be called to play
     const eligible = work.filter((m) => m.status === 'pending' && !m.board && m.player1_id && m.player2_id && !busy.has(m.player1_id) && !busy.has(m.player2_id));
     if (!eligible.length) continue;
     const tired = (m: Match) => (recent.has(m.player1_id!) || recent.has(m.player2_id!) ? 1 : 0);
-    eligible.sort((a, b) => stageRank(a) - stageRank(b) || tired(a) - tired(b) || a.round_index - b.round_index || a.order_no - b.order_no);
+    eligible.sort((a, b) => stageRank(a) - stageRank(b) || tired(a) - tired(b) || koRound(a) - koRound(b) || a.order_no - b.order_no);
     const pick = eligible[0];
     pick.board = board;
     pick.marker_player_id = chooseMarker(work, pick, board, opts.markerRule ?? 'loser', opts.players);
     patches.push({ id: pick.id, patch: { board, marker_player_id: pick.marker_player_id } });
   }
   return patches;
+}
+
+/** Matches called to a board that haven't started after `mins` minutes. */
+export function staleCalls(matches: Match[], now: number, mins = 5) {
+  return matches.filter((m) => m.status === 'pending' && m.board && m.player1_id && m.player2_id && !m.bull_up_winner_id && !m.bull_up_skipped
+    && m.called_at && now - Date.parse(m.called_at) >= mins * 60_000);
+}
+
+/** Order number that puts a match at the back of the queue (after every unplayed match). */
+export const backOfQueue = (matches: Match[]) => Math.max(0, ...matches.map((m) => m.order_no)) + 1;
+
+/** The result patch for awarding a match without playing it (or voiding it). */
+export function resultPatch(m: Match, kind: 'walkover' | 'void', winner: string | null, now = new Date().toISOString()): Partial<Match> {
+  if (kind === 'void') return { result_type: 'void', status: 'complete', winner_id: null, p1_legs: 0, p2_legs: 0, completed_at: now };
+  const need = Math.ceil(m.best_of / 2);
+  return { result_type: 'walkover', status: 'complete', winner_id: winner, p1_legs: winner === m.player1_id ? need : 0, p2_legs: winner === m.player2_id ? need : 0, completed_at: now };
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useRole, useTournament, type TournamentStore } from '../lib/store';
 import { canFinishOneDart, checkoutRoute, dartLabel, dartValue, evalVisit, IMPOSSIBLE_VISITS, maxDoubleAttempts, minDartsToFinish, type MatchState } from '../lib/scoring';
@@ -17,7 +17,16 @@ const MODE_KEY = 'oche-entry-mode';
 const NAME_KEY = 'oche-marker-name';
 const getName = () => { try { return localStorage.getItem(NAME_KEY) || ''; } catch { return ''; } };
 
-function useWakeLock(active: boolean) {
+/** Set when the scorer runs on a board iPad (kiosk): one board, no wandering off to other screens. */
+export const KioskCtx = createContext<{ board: string; done: () => void } | null>(null);
+
+/** The ‹ back arrow – hidden on a board iPad, which never leaves its board. */
+function BackLink({ to, className }: { to: string; className: string }) {
+  const kiosk = useContext(KioskCtx);
+  return kiosk ? <span className="w-6" /> : <Link to={to} className={className} aria-label="Back">‹</Link>;
+}
+
+export function useWakeLock(active: boolean) {
   useEffect(() => {
     if (!active || !('wakeLock' in navigator)) return;
     let lock: any;
@@ -69,9 +78,10 @@ function stageText(s: TournamentStore, m: Match) {
   return (m.stage === 'plate' ? 'Plate ' : '') + roundLabel(m.round);
 }
 
-function ScorerInner({ s, m }: { s: TournamentStore; m: Match }) {
+export function ScorerInner({ s, m }: { s: TournamentStore; m: Match }) {
   const st = s.state(m);
-  const back = `/t/${s.id}/${m.stage === 'group' ? 'matches' : 'knockout'}`;
+  const kiosk = useContext(KioskCtx);
+  const back = kiosk ? `/t/${s.id}/board/${encodeURIComponent(kiosk.board)}` : `/t/${s.id}/${m.stage === 'group' ? 'matches' : 'knockout'}`;
   const mine = s.isMarker(m);
   const { isAdmin } = useRole(s.id);
   const name = getName();
@@ -88,6 +98,7 @@ function ScorerInner({ s, m }: { s: TournamentStore; m: Match }) {
   doneRef.current = m.status === 'complete';
   useEffect(() => () => { if (s.isMarker(s.match(m.id) ?? m) && doneRef.current) s.releaseMatch(m.id); }, [m.id]);
 
+  if (m.result_type === 'walkover' || m.result_type === 'void') return <AwardedResult s={s} m={m} back={back} />;
   if (st.complete) return <Summary s={s} m={m} st={st} back={back} canEdit={mine || isAdmin} />;
   if (!mine) return <Spectate s={s} m={m} st={st} back={back} defaultName={name} />;
   if (st.needsBullUp) return <BullUp s={s} m={m} back={back} />;
@@ -105,6 +116,13 @@ function Spectate({ s, m, st, back, defaultName }: { s: TournamentStore; m: Matc
   const [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 10_000); return () => clearInterval(t); }, []);
   const taken = s.markerFresh(m);
+  const kiosk = useContext(KioskCtx);
+  // board iPad: claims its board's match by itself (unless a phone is already marking it)
+  useEffect(() => {
+    if (!kiosk || taken || busy) return;
+    setBusy(true);
+    s.claimMatch(m.id, `Board ${kiosk.board}`).catch((e) => toastErr(e.message)).finally(() => setBusy(false));
+  }, [kiosk, taken, m.id]);
   const me = getMe(s.id);
   const assigned = m.marker_player_id && !m.marker_id ? m.marker_player_id : null;
   useEffect(() => { if (!name && me) setName(s.name(me)); }, [me]);
@@ -124,7 +142,7 @@ function Spectate({ s, m, st, back, defaultName }: { s: TournamentStore; m: Matc
   return (
     <div className="board-bg flex min-h-[100dvh] flex-col">
       <div className="flex items-center gap-2 px-3 pt-2">
-        <Link to={back} className="px-1 text-2xl text-white/60" aria-label="Back">‹</Link>
+        <BackLink to={back} className="px-1 text-2xl text-white/60" />
         <div className="flex-1 text-center text-xs uppercase tracking-widest text-white/45">{stageText(s, m)} · Best of {m.best_of}{m.board ? ` · Board ${m.board}` : ''}</div>
         <span className="w-6" />
       </div>
@@ -187,15 +205,17 @@ function BullUp({ s, m, back, deciding, legNo }: { s: TournamentStore; m: Match;
   const { isAdmin } = useRole(s.id);
   const { ratings } = useRatings(s);
   const confirm = useConfirm();
+  const kiosk = useContext(KioskCtx);
   const pick = (pid: string) => (deciding ? s.decidingBullUp(m.id, legNo!, pid) : s.bullUp(m.id, pid));
   return (
     <div className="board-bg flex min-h-[100dvh] flex-col px-5 pb-8 pt-4">
       <div className="flex items-center justify-between">
-        <Link to={back} className="text-2xl text-white/60">‹</Link>
+        <BackLink to={back} className="text-2xl text-white/60" />
         <span className="text-xs uppercase tracking-widest text-white/40">{stageText(s, m)} · Best of {m.best_of}{m.board ? ` · Board ${m.board}` : ''}</span>
-        <button className="text-xs text-white/40 underline" onClick={() => s.releaseMatch(m.id)}>Stop marking</button>
+        {kiosk ? <span className="w-6" /> : <button className="text-xs text-white/40 underline" onClick={() => s.releaseMatch(m.id)}>Stop marking</button>}
       </div>
       <div className="flex flex-1 flex-col items-center justify-center text-center">
+        {kiosk && m.marker_player_id && <div className="mb-4 rounded-full bg-sky-400/10 px-4 py-1.5 text-lg text-sky-200">✎ Marker: <b>{s.name(m.marker_player_id)}</b></div>}
         <div className="mb-2 text-xs uppercase tracking-[0.35em] text-oche-400">{deciding ? `Deciding leg ${legNo}` : 'Match'}</div>
         <div className="font-display text-4xl font-bold leading-tight">{s.name(m.player1_id)} <span className="text-white/30">vs</span> {s.name(m.player2_id)}</div>
         {deciding && <div className="mt-1 font-display text-2xl text-white/60">{m.p1_legs} – {m.p2_legs}</div>}
@@ -354,7 +374,7 @@ function Live({ s, m, st, back }: { s: TournamentStore; m: Match; st: MatchState
   return (
     <div className="flex h-[100dvh] flex-col bg-board-950">
       <div className="flex items-center gap-2 px-3 pt-2">
-        <Link to={back} className="px-1 text-2xl text-white/60" aria-label="Back">‹</Link>
+        <BackLink to={back} className="px-1 text-2xl text-white/60" />
         <div className="flex-1 text-center text-xs uppercase tracking-widest text-white/45">
           {stageText(s, m)} · Leg {legNo} · First to {st.legsToWin}{m.board ? ` · Board ${m.board}` : ''}
         </div>
@@ -469,6 +489,7 @@ function CheckoutPrompt({ rem, rule, onConfirm, onBust }: { rem: number; rule: '
 
 // ------------------------------------------------------------------ history & correction
 function History({ s, m, st, canEdit = true }: { s: TournamentStore; m: Match; st: MatchState; canEdit?: boolean }) {
+  const kiosk = useContext(KioskCtx);
   const [edit, setEdit] = useState<Visit | null>(null);
   const confirm = useConfirm();
   return (
@@ -492,7 +513,7 @@ function History({ s, m, st, canEdit = true }: { s: TournamentStore; m: Match; s
         </div>
       ))}
       {canEdit && <p className="text-xs text-white/40">Tap any visit to correct it. Remaining scores, legs and stats all recalculate.</p>}
-      {canEdit && m.status !== 'complete' && (
+      {canEdit && m.status !== 'complete' && !kiosk && (
         <Button variant="ghost" className="w-full text-xs text-white/50" onClick={async () => {
           if (await confirm({ title: 'Hand over marking?', body: 'This phone stops marking so another phone can pick the match up where it is.', confirm: 'Hand over' })) s.releaseMatch(m.id);
         }}>Hand over marking to another phone</Button>
@@ -571,6 +592,7 @@ function Summary({ s, m, st, back, canEdit }: { s: TournamentStore; m: Match; st
   const confirm = useConfirm();
   const nav = useNavigate();
   const { isAdmin } = useRole(s.id);
+  const kiosk = useContext(KioskCtx);
   const [history, setHistory] = useState(false);
   const stats = useMemo(() => computeStats([{ match: m, tournament: s.t }], s.data!.legs, s.data!.visits.filter((v) => v.match_id === m.id), undefined, { includeHandicap: true }), [s.version]);
   const handicapped = isHandicapMatch(m, s.cfg);
@@ -586,7 +608,7 @@ function Summary({ s, m, st, back, canEdit }: { s: TournamentStore; m: Match; st
   return (
     <div className="board-bg min-h-screen px-4 pb-10 pt-3">
       <div className="flex items-center justify-between">
-        <Link to={back} className="text-2xl text-white/60">‹</Link>
+        <BackLink to={back} className="text-2xl text-white/60" />
         <span className="text-xs uppercase tracking-widest text-white/40">{stageText(s, m)} · Best of {m.best_of}</span>
         <button onClick={() => setHistory(true)} className="rounded-lg bg-board-800 px-2.5 py-1 text-xs text-white/70">Visits</button>
       </div>
@@ -614,8 +636,10 @@ function Summary({ s, m, st, back, canEdit }: { s: TournamentStore; m: Match; st
           <LegChart st={st} name={s.name} start={(pid) => s.startFor(pid)} />
         </div>
         <div className="mt-6 space-y-2">
-          {next && <Button variant="primary" className="w-full py-3" onClick={() => nav(`/t/${s.id}/match/${next.id}`)}>Next match: {s.name(next.player1_id)} v {s.name(next.player2_id)}</Button>}
-          <Button className="w-full" onClick={() => nav(back)}>Back to {m.stage === 'group' ? 'matches' : 'bracket'}</Button>
+          {kiosk ? <Button variant="primary" className="w-full py-4 text-lg" onClick={kiosk.done}>Done – ready for the next match</Button> : <>
+            {next && <Button variant="primary" className="w-full py-3" onClick={() => nav(`/t/${s.id}/match/${next.id}`)}>Next match: {s.name(next.player1_id)} v {s.name(next.player2_id)}</Button>}
+            <Button className="w-full" onClick={() => nav(back)}>Back to {m.stage === 'group' ? 'matches' : 'bracket'}</Button>
+          </>}
           {canEdit && !downstreamStarted && (
             <Button variant="ghost" className="w-full text-amber-300" onClick={async () => {
               if (await confirm({ title: 'Undo the winning visit?', body: 'The match reopens so the last visit can be re-entered.', confirm: 'Undo' })) s.undoVisit(m.id);
@@ -629,6 +653,18 @@ function Summary({ s, m, st, back, canEdit }: { s: TournamentStore; m: Match; st
         </div>
       </div>
       <Modal open={history} onClose={() => setHistory(false)} title="Visits"><History s={s} m={m} st={st} canEdit={canEdit} /></Modal>
+    </div>
+  );
+}
+
+function AwardedResult({ s, m, back }: { s: TournamentStore; m: Match; back: string }) {
+  const kiosk = useContext(KioskCtx);
+  return (
+    <div className="board-bg flex min-h-[100dvh] flex-col items-center justify-center px-6 text-center">
+      <div className="text-xs uppercase tracking-[0.3em] text-amber-300">{m.result_type === 'void' ? 'Match void' : 'Walkover'}</div>
+      <div className="mt-2 font-display text-4xl font-bold">{s.name(m.player1_id)} <span className="text-white/30">v</span> {s.name(m.player2_id)}</div>
+      <p className="mt-3 text-white/60">{m.result_type === 'void' ? 'This match was voided by the organiser. It counts for nothing.' : `Awarded to ${s.name(m.winner_id)} by the organiser. It counts in the table, not in stats or ratings.`}</p>
+      {kiosk ? <Button className="mt-6" onClick={kiosk.done}>Done</Button> : <Link to={back} className="mt-6 text-oche-400 underline">Back</Link>}
     </div>
   );
 }

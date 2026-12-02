@@ -45,6 +45,7 @@ export function MatchEditor({ s, m, onClose }: { s: TournamentStore; m: Match; o
         </Select>
       </Field>
       <Button variant="primary" className="w-full" onClick={save}>Save</Button>
+      {m.player1_id && m.player2_id && <ResultWithoutPlaying s={s} m={m} onDone={onClose} />}
       <div className="flex gap-2">
         {m.status !== 'pending' && (
           <Button variant="danger" className="flex-1" onClick={async () => {
@@ -137,5 +138,42 @@ function AddFixture({ s, onDone }: { s: TournamentStore; onDone: () => void }) {
       </div>
       <Button variant="primary" className="w-full" disabled={!a || !b || a === b} onClick={async () => { await s.addFixture(g, a, b); onDone(); }}>Add fixture</Button>
     </div>
+  );
+}
+
+/** Admin: award a walkover (someone had to leave / didn't turn up) or void a group match – or undo that. */
+function ResultWithoutPlaying({ s, m, onDone }: { s: TournamentStore; m: Match; onDone: () => void }) {
+  const confirm = useConfirm();
+  const awarded = m.result_type === 'walkover' || m.result_type === 'void';
+  const downstreamStarted = m.stage !== 'group' && s.data!.matches.some((x) => x.stage === m.stage && x.round_index > m.round_index && x.status !== 'pending' && !!m.winner_id && (x.player1_id === m.winner_id || x.player2_id === m.winner_id));
+  if (awarded) return (
+    <div className="rounded-xl border border-amber-400/30 bg-amber-400/5 p-3 text-sm">
+      <div className="text-amber-200">{m.result_type === 'void' ? 'Void – counts for nothing.' : `Walkover to ${s.name(m.winner_id)} – counts in the table, not in stats or ratings.`}</div>
+      {!downstreamStarted && <Button className="mt-2 w-full" onClick={async () => {
+        if (!(await confirm({ title: 'Undo this result?', body: 'The match goes back to how it was (any darts already thrown are still there).', confirm: 'Undo' }))) return;
+        s.reinstate(m.id); toastOk('Result undone'); onDone();
+      }}>Undo {m.result_type === 'void' ? 'void' : 'walkover'}</Button>}
+    </div>
+  );
+  if (m.status === 'complete' && !awarded) return null;
+  const award = async (winner: string) => {
+    const loser = winner === m.player1_id ? m.player2_id : m.player1_id;
+    if (!(await confirm({ title: `Walkover to ${s.name(winner)}?`, body: `For when ${s.name(loser)} can't play (left early, didn't turn up). ${s.name(winner)} gets the win and ${Math.ceil(m.best_of / 2)}–0 in legs. It isn't counted in averages, ratings or head-to-heads.${m.status === 'live' ? ' Darts already thrown in this match stop counting too.' : ''}`, confirm: 'Award walkover' }))) return;
+    s.awardResult(m.id, 'walkover', winner); toastOk(`Walkover to ${s.name(winner)}`); onDone();
+  };
+  return (
+    <details className="rounded-xl border border-white/10 p-3 text-sm">
+      <summary className="cursor-pointer text-white/70">Result without playing (walkover / void)</summary>
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        <Button onClick={() => award(m.player1_id!)}>W/O to {s.name(m.player1_id)}</Button>
+        <Button onClick={() => award(m.player2_id!)}>W/O to {s.name(m.player2_id)}</Button>
+      </div>
+      {m.stage === 'group' && (
+        <Button variant="ghost" className="mt-2 w-full text-amber-300" onClick={async () => {
+          if (!(await confirm({ title: 'Void this match?', body: 'Nobody gets points or legs, and it isn\'t counted anywhere. Use it when both players are gone or the fixture shouldn\'t count.', confirm: 'Void match' }))) return;
+          s.awardResult(m.id, 'void', null); toastOk('Match voided'); onDone();
+        }}>Void match</Button>
+      )}
+    </details>
   );
 }

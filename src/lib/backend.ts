@@ -11,6 +11,7 @@ export type Table = 'players' | 'tournaments' | 'groups' | 'tournament_players' 
 export type Row = Record<string, any>;
 export interface Membership { id: string; code: string; role: Role; name?: string }
 export interface Career { tournaments: (Pick<Tournament, 'id' | 'name' | 'status' | 'config' | 'winner_id' | 'created_at'>)[]; matches: Match[]; legs: LegRow[]; visits: Visit[] }
+export type CallResult = 'ok' | 'gone' | 'taken' | 'board_busy' | 'player_busy';
 export type ChangeHandler = (table: Table, event: 'INSERT' | 'UPDATE' | 'DELETE', row: Row) => void;
 
 export interface Backend {
@@ -20,6 +21,8 @@ export interface Backend {
   me(): string | null;
   claimMatch(matchId: string, name: string, force: boolean): Promise<Pick<Match, 'marker_id' | 'marker_name' | 'marker_seen_at'>>;
   releaseMatch(matchId: string): Promise<void>;
+  /** Call a match to a board, atomically. 'ok', or why not: someone else got there first. */
+  callMatch(matchId: string, board: string, marker: string | null, force: boolean): Promise<CallResult>;
   createTournament(name: string, pin: string, config: TournamentConfig): Promise<Membership>;
   join(code: string, pin?: string): Promise<Membership>;
   setPin(tournamentId: string, pin: string): Promise<void>;
@@ -37,6 +40,19 @@ export interface Backend {
 
 export const keyOf = (table: Table, row: Row): Row =>
   table === 'tournament_players' ? { tournament_id: row.tournament_id, player_id: row.player_id } : { id: row.id };
+
+/** Same rules as the call_match database function (kept in step with 007_calls_results.sql). */
+export function callCheck(all: Match[], m: Match | undefined, board: string, marker: string | null, force: boolean): { result: CallResult; marker: string | null } {
+  if (!m) return { result: 'gone', marker };
+  if (m.status !== 'pending' || m.bull_up_winner_id || m.bull_up_skipped || !m.player1_id || !m.player2_id) return { result: 'taken', marker };
+  if (force) return { result: 'ok', marker };
+  if (m.board) return { result: 'taken', marker };
+  const active = all.filter((x) => x.id !== m.id && x.tournament_id === m.tournament_id && x.player1_id && x.player2_id && (x.status === 'live' || (x.status === 'pending' && !!x.board)));
+  if (active.some((x) => x.board === board)) return { result: 'board_busy', marker };
+  const busy = (p: string) => active.some((x) => x.player1_id === p || x.player2_id === p || x.marker_player_id === p);
+  if (busy(m.player1_id) || busy(m.player2_id)) return { result: 'player_busy', marker };
+  return { result: 'ok', marker: marker && busy(marker) ? null : marker };
+}
 
 // ---------------------------------------------------------------- Supabase
 class SupabaseBackend implements Backend {
@@ -61,6 +77,18 @@ class SupabaseBackend implements Backend {
     return this.ok(await this.sb.rpc('claim_match', { p_match: matchId, p_name: name, p_force: force })) as any;
   }
   async releaseMatch(matchId: string) { this.ok(await this.sb.rpc('release_match', { p_match: matchId })); }
+  private noCallFn = false;
+  async callMatch(matchId: string, board: string, marker: string | null, force: boolean): Promise<CallResult> {
+    if (!this.noCallFn) {
+      const r = await this.sb.rpc('call_match', { p_match: matchId, p_board: board, p_marker: marker, p_force: force });
+      if (!r.error) return r.data as CallResult;
+      // setup part 7 not run yet: fall back to a plain update (works, just not collision-proof)
+      if (!/call_match|could not find the function/i.test(r.error.message ?? '')) this.ok(r);
+      this.noCallFn = true;
+    }
+    this.ok(await this.sb.from('matches').update({ board, marker_player_id: marker }).eq('id', matchId));
+    return 'ok';
+  }
   private ok<T>(r: { data: T; error: any; status?: number }): T {
     if (r.error) throw Object.assign(new Error(r.error.message || 'Request failed'), { code: r.error.code, status: r.status });
     return r.data;
@@ -167,6 +195,16 @@ class LocalBackend implements Backend {
     const m = db.matches.find((x) => x.id === matchId);
     if (!m || (m.marker_id && m.marker_id !== this.deviceId)) return;
     Object.assign(m, { marker_id: null, marker_name: null, marker_seen_at: null }); this.write(db); this.emit('matches', 'UPDATE', m);
+  }
+  async callMatch(matchId: string, board: string, marker: string | null, force: boolean): Promise<CallResult> {
+    this.net();
+    const db = this.read();
+    const m = db.matches.find((x) => x.id === matchId);
+    const r = callCheck(db.matches as Match[], m as Match | undefined, board, marker, force);
+    if (r.result !== 'ok') return r.result;
+    Object.assign(m!, { board, marker_player_id: r.marker, called_at: new Date().toISOString() });
+    this.write(db); this.emit('matches', 'UPDATE', m!);
+    return 'ok';
   }
   async createTournament(name: string, pin: string, config: TournamentConfig) {
     if (pin.length < 4) throw new Error('Admin PIN must be at least 4 characters');
