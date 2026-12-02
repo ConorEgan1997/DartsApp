@@ -90,7 +90,7 @@ export function ScorerInner({ s, m }: { s: TournamentStore; m: Match }) {
   useEffect(() => {
     if (!mine) return;
     s.owned.add(m.id);
-    const t = setInterval(() => s.heartbeat(m.id, getName()), 30_000);
+    const t = setInterval(() => s.heartbeat(m.id, getName()), 45_000);
     return () => clearInterval(t);
   }, [mine, m.id]);
   // Free the match for others once it's finished and we leave.
@@ -594,7 +594,7 @@ function Summary({ s, m, st, back, canEdit }: { s: TournamentStore; m: Match; st
   const { isAdmin } = useRole(s.id);
   const kiosk = useContext(KioskCtx);
   const [history, setHistory] = useState(false);
-  const stats = useMemo(() => computeStats([{ match: m, tournament: s.t }], s.data!.legs, s.data!.visits.filter((v) => v.match_id === m.id), undefined, { includeHandicap: true }), [s.version]);
+  const stats = useMemo(() => computeStats([{ match: m, tournament: s.t }], s.data!.legs, s.visitsOf(m.id), undefined, { includeHandicap: true }), [m, s.data!.legs, s.visitsOf(m.id)]);
   const handicapped = isHandicapMatch(m, s.cfg);
   const p1 = stats.get(m.player1_id!)!, p2 = stats.get(m.player2_id!)!;
   const rows: [string, (x: typeof p1) => string][] = [

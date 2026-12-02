@@ -33,9 +33,11 @@ export interface Backend {
   results(): Promise<Results>;
   insert(table: Table, rows: Row[]): Promise<void>;
   update(table: Table, match: Row, patch: Row): Promise<void>;
-  remove(table: Table, match: Row): Promise<void>;
+  /** tid: the tournament, so other devices following it hear about the delete */
+  remove(table: Table, match: Row, tid?: string): Promise<void>;
   deleteTournament(id: string): Promise<void>;
-  subscribe(tournamentId: string, cb: ChangeHandler): () => void;
+  /** onResync: the live connection dropped and came back – changes may have been missed */
+  subscribe(tournamentId: string, cb: ChangeHandler, onResync?: () => void): () => void;
 }
 
 export const keyOf = (table: Table, row: Row): Row =>
@@ -53,6 +55,9 @@ export function callCheck(all: Match[], m: Match | undefined, board: string, mar
   if (busy(m.player1_id) || busy(m.player2_id)) return { result: 'player_busy', marker };
   return { result: 'ok', marker: marker && busy(marker) ? null : marker };
 }
+
+// only what the app uses (no created_at): visits are most of what's downloaded
+const VISIT_COLS = 'id,match_id,tournament_id,leg_no,seq,player_id,darts,total,darts_used,dbl_attempts,bust';
 
 // ---------------------------------------------------------------- Supabase
 class SupabaseBackend implements Backend {
@@ -117,7 +122,7 @@ class SupabaseBackend implements Backend {
     // page through (PostgREST caps rows per request)
     const out: Visit[] = [];
     for (let from = 0; ; from += 1000) {
-      const r = await this.sb.from('visits').select('*').eq('tournament_id', id).order('id').range(from, from + 999);
+      const r = await this.sb.from('visits').select(VISIT_COLS).eq('tournament_id', id).order('id').range(from, from + 999);
       if (r.error) return r;
       out.push(...(r.data as Visit[]));
       if (r.data.length < 1000) return { data: out, error: null };
@@ -132,20 +137,31 @@ class SupabaseBackend implements Backend {
   }
   async insert(table: Table, rows: Row[]) { if (rows.length) this.ok(await this.sb.from(table).insert(rows)); }
   async update(table: Table, match: Row, patch: Row) { this.ok(await this.sb.from(table).update(patch).match(match)); }
-  async remove(table: Table, match: Row) { this.ok(await this.sb.from(table).delete().match(match)); }
+  async remove(table: Table, match: Row, tid?: string) {
+    this.ok(await this.sb.from(table).delete().match(match));
+    // Database delete events can't be filtered by tournament (every device on every tournament would get
+    // them), so deletes are announced only to devices following this tournament.
+    const ch = tid ? this.channels.get(tid) : undefined;
+    if (ch) ch.send({ type: 'broadcast', event: 'del', payload: { table, row: match } }).catch(() => {});
+  }
+  private channels = new Map<string, ReturnType<SupabaseClient['channel']>>();
   async deleteTournament(id: string) { this.ok(await this.sb.from('tournaments').delete().eq('id', id)); }
-  subscribe(tid: string, cb: ChangeHandler) {
-    const ch = this.sb.channel('t-' + tid);
+  subscribe(tid: string, cb: ChangeHandler, onResync?: () => void) {
+    const ch = this.sb.channel('t-' + tid, { config: { broadcast: { self: false } } });
     const tables: Table[] = ['groups', 'tournament_players', 'matches', 'legs', 'visits'];
-    for (const table of tables) {
+    for (const table of tables)
       for (const event of ['INSERT', 'UPDATE'] as const)
         ch.on('postgres_changes' as any, { event, schema: 'public', table, filter: `tournament_id=eq.${tid}` }, (p: any) => cb(table, event, p.new));
-      // delete events can't be filtered; the store ignores unknown ids
-      ch.on('postgres_changes' as any, { event: 'DELETE', schema: 'public', table }, (p: any) => cb(table, 'DELETE', p.old));
-    }
     ch.on('postgres_changes' as any, { event: 'UPDATE', schema: 'public', table: 'tournaments', filter: `id=eq.${tid}` }, (p: any) => cb('tournaments', 'UPDATE', p.new));
-    ch.subscribe();
-    return () => { this.sb.removeChannel(ch); };
+    ch.on('broadcast', { event: 'del' }, ({ payload }: any) => payload?.table && payload?.row && cb(payload.table, 'DELETE', payload.row));
+    let joined = false;
+    ch.subscribe((status) => {
+      if (status !== 'SUBSCRIBED') return;
+      if (joined) onResync?.(); // back after a drop: catch up on anything missed
+      joined = true;
+    });
+    this.channels.set(tid, ch);
+    return () => { this.channels.delete(tid); this.sb.removeChannel(ch); };
   }
 }
 
@@ -281,7 +297,7 @@ class LocalBackend implements Backend {
     delete db.pins[id];
     this.write(db);
   }
-  subscribe(tid: string, cb: ChangeHandler) {
+  subscribe(tid: string, cb: ChangeHandler, _onResync?: () => void) {
     if (!this.bc) return () => {};
     const h = (e: MessageEvent) => { const { table, event, row } = e.data; if (table === 'tournaments' ? row.id === tid : row.tournament_id === tid) cb(table, event, row); };
     this.bc.addEventListener('message', h);

@@ -38,13 +38,27 @@ export class TournamentStore {
   }
 
   subscribe = (l: Listener) => { this.listeners.add(l); return () => this.listeners.delete(l); };
-  private emit() { this.version++; this.listeners.forEach((l) => l()); }
+  private emitQueued = false;
+  /** Several changes in one go (a visit, its match result, the outbox) redraw the screen once. */
+  private emit() {
+    this.version++;
+    if (this.emitQueued) return;
+    this.emitQueued = true;
+    queueMicrotask(() => { this.emitQueued = false; this.listeners.forEach((l) => l()); });
+  }
 
   async start() {
     await this.reload();
     this.outbox.kick(); // send anything left over from last time (app closed while offline)
-    this.unsub = backend.subscribe(this.id, (table, event, row) => this.applyRemote(table, event, row));
-    const onVis = () => { if (document.visibilityState === 'visible') { this.outbox.kick(); this.reload(); } };
+    this.unsub = backend.subscribe(this.id, (table, event, row) => this.applyRemote(table, event, row), () => this.reload());
+    // Coming back to the app: live updates may have paused while the phone was locked. A short glance
+    // away doesn't need a full download; anything longer (or a dropped connection, see above) does.
+    let hiddenAt = 0;
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); return; }
+      this.outbox.kick();
+      if (!hiddenAt || Date.now() - hiddenAt > 20_000) this.reload();
+    };
     const onOnline = () => { this.outbox.kick(); this.reload(); };
     document.addEventListener('visibilitychange', onVis);
     window.addEventListener('online', onOnline);
@@ -61,7 +75,7 @@ export class TournamentStore {
   private execOp = async (op: Op) => {
     if (op.kind === 'insert') return backend.insert(op.table as Table, op.rows);
     if (op.kind === 'update') return backend.update(op.table as Table, op.key, op.patch);
-    if (op.kind === 'remove') return backend.remove(op.table as Table, op.key);
+    if (op.kind === 'remove') return backend.remove(op.table as Table, op.key, this.id);
     if (op.kind === 'release') return backend.releaseMatch(op.matchId);
     if (op.kind === 'call') {
       const r = await backend.callMatch(op.matchId, op.board, op.marker, !!op.force);
@@ -81,7 +95,10 @@ export class TournamentStore {
   /** Wait for queued saves, but never hang the caller when offline. */
   settle(ms = 4000) { return Promise.race([this.outbox.whenIdle(), new Promise<void>((r) => setTimeout(r, ms))]); }
 
-  async reload() {
+  private reloading: Promise<void> | null = null;
+  /** Download the whole tournament again (one at a time: overlapping requests share one download). */
+  reload() { return (this.reloading ??= this.doReload().finally(() => { this.reloading = null; })); }
+  private async doReload() {
     try {
       await backend.init();
       const fresh = await backend.load(this.id);
@@ -134,6 +151,8 @@ export class TournamentStore {
     if (event === 'DELETE') {
       if (!list.some(same)) return;
       next = list.filter((r) => !same(r));
+      if (table === 'matches') // its visits and leg starters go with it
+        this.data = { ...this.data, visits: this.data.visits.filter((v) => v.match_id !== row.id), legs: this.data.legs.filter((l) => l.match_id !== row.id) };
     } else {
       const i = list.findIndex(same);
       next = i >= 0 ? list.map((r, j) => (j === i ? { ...r, ...row } : r)) : [...list, row];
@@ -443,7 +462,29 @@ export class TournamentStore {
   // ------------------------------------------------------------ scoring
   // Everything below updates local state synchronously (instant UI) and queues the saves.
   match(id: string) { return this.data!.matches.find((m) => m.id === id); }
-  state(m: Match): MatchState { return stateFor(m, this.t, this.data!.legs, this.data!.visits.filter((v) => v.match_id === m.id)); }
+
+  // Visits by match, rebuilt only when the visits change.
+  private vIndex: { src: Visit[] | null; by: Map<string, Visit[]> } = { src: null, by: new Map() };
+  visitsOf(matchId: string): Visit[] {
+    const all = this.data!.visits;
+    if (this.vIndex.src !== all) {
+      const by = new Map<string, Visit[]>();
+      for (const v of all) { const a = by.get(v.match_id); if (a) a.push(v); else by.set(v.match_id, [v]); }
+      this.vIndex = { src: all, by };
+    }
+    return this.vIndex.by.get(matchId) ?? [];
+  }
+  // A match's replayed state is reused until that match, its visits, the leg starters or the rules change,
+  // so a dart on Board 1 doesn't recompute every other board's match.
+  private stCache = new Map<string, { m: Match; vs: Visit[]; legs: unknown; cfg: unknown; st: MatchState }>();
+  state(m: Match): MatchState {
+    const vs = this.visitsOf(m.id);
+    const c = this.stCache.get(m.id);
+    if (c && c.m === m && c.legs === this.data!.legs && c.cfg === this.cfg && c.vs.length === vs.length && c.vs.every((v, i) => v === vs[i])) return c.st;
+    const st = stateFor(m, this.t, this.data!.legs, vs);
+    this.stCache.set(m.id, { m, vs, legs: this.data!.legs, cfg: this.cfg, st });
+    return st;
+  }
 
   bullUp(matchId: string, winner: string | null) {
     const now = new Date().toISOString();

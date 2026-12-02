@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { TournamentStore } from '../lib/store';
 import { useRole } from '../lib/store';
 import { groupTable } from '../lib/tournament';
@@ -12,10 +12,13 @@ export default function GroupsPage({ s }: { s: TournamentStore }) {
   const [edit, setEdit] = useState<{ groupId: string; order: string[] } | null>(null);
   const groups = [...d.groups].sort((a, b) => a.position - b.position);
 
+  // tables change only when results (or the rules) do – not on every dart
+  const avgOn = cfg.tieBreakers.includes('avg') || cfg.koDraw === 'ranked';
+  const tables = useMemo(() => new Map(groups.map((g) => [g.id, groupTable(g.id, d, cfg)])), [d.matches, d.entrants, cfg, avgOn ? d.visits : null]);
   return (
     <div className="grid gap-4 lg:grid-cols-2">
       {groups.map((g) => {
-        const table = groupTable(g.id, d, cfg);
+        const table = tables.get(g.id)!;
         const showAvg = cfg.tieBreakers.includes('avg');
         const fixtures = d.matches.filter((m) => m.stage === 'group' && m.group_id === g.id).sort((a, b) => a.order_no - b.order_no);
         const complete = fixtures.length > 0 && fixtures.every((m) => m.status === 'complete');

@@ -102,7 +102,8 @@ export function groupTable(groupId: string, data: Pick<TournamentData, 'entrants
     (aWon ? a : b).points += cfg.pointsWin; (aWon ? b : a).points += cfg.pointsLoss;
   }
   for (const r of rows.values()) r.legDiff = r.legsFor - r.legsAgainst;
-  if (data.visits) {
+  // averages only when they're used (tie-break, or a ranked knockout draw) – they need every visit replayed
+  if (data.visits && (cfg.tieBreakers.includes('avg') || cfg.koDraw === 'ranked')) {
     // 3-dart average over this group's played matches (walkovers/voids have no darts that count)
     const ids = new Set(ms.map((m) => m.id));
     const t = { id: '', name: '', code: '', status: 'groups', config: cfg, winner_id: null, created_at: '' } as const;

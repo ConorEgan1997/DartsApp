@@ -207,11 +207,12 @@ function GroupsSlide({ s }: { s: TournamentStore }) {
   const d = s.data!;
   const groups = [...d.groups].sort((a, b) => a.position - b.position);
   const portrait = usePortrait();
+  const tables = useMemo(() => new Map(groups.map((g) => [g.id, groupTable(g.id, d, d.tournament.config)])), [d.matches, d.entrants, d.tournament.config, d.tournament.config.tieBreakers.includes('avg') ? d.visits : null]);
   const cols = portrait ? (groups.length > 4 ? 'grid-cols-2' : 'grid-cols-1') : groups.length <= 4 ? 'grid-cols-2' : groups.length <= 6 ? 'grid-cols-3' : 'grid-cols-4';
   return (
     <div className={cx('grid h-full content-start gap-[1.5vw]', cols)}>
       {groups.map((g) => {
-        const t = groupTable(g.id, d, d.tournament.config);
+        const t = tables.get(g.id)!;
         return (
           <div key={g.id} className="rounded-[calc(var(--u)*2)] border border-white/10 bg-board-900 p-[calc(var(--u)*1.5)]">
             <div className="mb-[calc(var(--u)*0.5)] font-display text-[calc(var(--u)*3.2)] font-bold">{g.name}</div>

@@ -14,8 +14,9 @@ export default function NightPlan({ s }: { s: TournamentStore }) {
   const sc = s.cfg.schedule ?? {};
   const [now, setNow] = useState(Date.now());
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30_000); return () => clearInterval(t); }, []);
-  const plan = useMemo(() => planNight(d, now), [s.version, now]);
-  const tips = useMemo(() => (plan.overBy ? suggestions(d, now) : []), [s.version, now, plan.overBy]);
+  // the plan depends on matches, players and settings – not on each dart
+  const plan = useMemo(() => planNight(d, now), [d.matches, d.entrants, d.groups, d.tournament.config, now]);
+  const tips = useMemo(() => (plan.overBy ? suggestions(d, now) : []), [plan]);
   const started = d.tournament.status !== 'setup';
   const finished = d.tournament.status === 'complete';
 

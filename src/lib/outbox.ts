@@ -54,10 +54,12 @@ export class Outbox {
 
   push(op: Op) {
     this.queue.push({ id: `${Date.now().toString(36)}-${(this.seq++).toString(36)}-${Math.random().toString(36).slice(2, 6)}`, op, tries: 0 });
-    this.save();
+    this.save(); // safe on the device before anything else happens
     this.changed();
-    this.kick();
+    // send on the next tick: the screen updates first, and a burst of changes goes out in one run
+    if (!this.soon) this.soon = setTimeout(() => { this.soon = null; this.kick(); }, 0);
   }
+  private soon: ReturnType<typeof setTimeout> | null = null;
 
   /** Try to send now (call on 'online', on focus, after a push). */
   kick() {
@@ -67,7 +69,7 @@ export class Outbox {
 
   /** Resolves when the queue is empty (or immediately if it already is). */
   whenIdle(): Promise<void> {
-    if (!this.queue.length && !this.running) return Promise.resolve();
+    if (!this.queue.length && !this.running && !this.soon) return Promise.resolve();
     return new Promise((r) => this.idle.push(r));
   }
 

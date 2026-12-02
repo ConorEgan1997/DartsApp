@@ -44,7 +44,7 @@ The app works straight away in **device-only mode** (data saved in that browser)
 To share codes between phones, connect a free Supabase project:
 
 1. Create a project at [supabase.com](https://supabase.com) (free tier).
-2. **SQL Editor** → paste and run [`supabase/migrations/001_init.sql`](supabase/migrations/001_init.sql), then [`002_single_marker.sql`](supabase/migrations/002_single_marker.sql), then [`003_grants.sql`](supabase/migrations/003_grants.sql) (newer Supabase projects need it), then [`004_results_feed.sql`](supabase/migrations/004_results_feed.sql) and [`005_marker_calls_handicaps.sql`](supabase/migrations/005_marker_calls_handicaps.sql), then [`006_usage.sql`](supabase/migrations/006_usage.sql) and [`007_calls_results.sql`](supabase/migrations/007_calls_results.sql). Each is safe to run again.
+2. **SQL Editor** → paste and run [`supabase/migrations/001_init.sql`](supabase/migrations/001_init.sql), then [`002_single_marker.sql`](supabase/migrations/002_single_marker.sql), then [`003_grants.sql`](supabase/migrations/003_grants.sql) (newer Supabase projects need it), then [`004_results_feed.sql`](supabase/migrations/004_results_feed.sql) and [`005_marker_calls_handicaps.sql`](supabase/migrations/005_marker_calls_handicaps.sql), then [`006_usage.sql`](supabase/migrations/006_usage.sql), [`007_calls_results.sql`](supabase/migrations/007_calls_results.sql) and [`008_performance.sql`](supabase/migrations/008_performance.sql). Each is safe to run again.
 3. **Authentication → Sign In / Providers** → enable **Anonymous sign-ins**.
 4. **Project Settings → API**: copy the Project URL and the `anon` public key.
 5. Put the URL and publishable key in [`src/config.ts`](src/config.ts) (or set repo secrets

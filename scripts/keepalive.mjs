@@ -26,5 +26,26 @@ const { error: feedErr } = await sb.rpc('results_feed');
 if (feedErr) console.log('⚠️  rankings not set up yet (run setup part 5 / 004_results_feed.sql):', feedErr.message);
 else console.log('✓ rankings feed');
 
+// live updates: deletes (undo a visit, delete a fixture) reach other phones as a tournament broadcast
+{
+  const other = createClient(url, key, { auth: { persistSession: false } });
+  await other.auth.signInAnonymously();
+  const name = 't-keepalive-' + Math.random().toString(36).slice(2, 8);
+  const got = new Promise((resolve) => {
+    const rx = other.channel(name).on('broadcast', { event: 'del' }, ({ payload }) => resolve(payload)).subscribe(async (st) => {
+      if (st !== 'SUBSCRIBED') return;
+      const tx = sb.channel(name);
+      tx.subscribe((s2) => { if (s2 === 'SUBSCRIBED') tx.send({ type: 'broadcast', event: 'del', payload: { table: 'visits', row: { id: 'x' } } }); });
+    });
+  });
+  const payload = await Promise.race([got, new Promise((r) => setTimeout(() => r(null), 15000))]);
+  if (payload?.row?.id === 'x') console.log('✓ live updates (broadcast) reach other devices');
+  else console.log('⚠️  live broadcast not received within 15 s – undo/delete may not show on other phones until they refresh');
+  await sb.removeAllChannels(); await other.removeAllChannels(); await other.auth.signOut();
+}
+
+const { error: perfErr } = await sb.rpc('my_tournaments');
+console.log(perfErr ? '⚠️  setup part 8 (008_performance.sql) not run yet – everything works, just uses more database time' : '✓ performance setup (part 8)');
+
 await sb.auth.signOut();
 console.log('Supabase is awake and healthy:', new Date().toISOString());

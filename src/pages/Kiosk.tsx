@@ -42,19 +42,6 @@ export function BoardPair() {
   );
 }
 
-/** While this device is a paired board iPad, every other screen sends it back to its board. */
-export function KioskGuard() {
-  const loc = useLocation();
-  const nav = useNavigate();
-  useEffect(() => {
-    const k = kiosk.get();
-    if (!k) return;
-    const home = kiosk.path(k);
-    if (loc.pathname !== home && !loc.pathname.startsWith('/board/')) nav(home, { replace: true });
-  }, [loc.pathname]);
-  return null;
-}
-
 /** The match that belongs on this board right now: the live one, else the one called to it. */
 export function boardMatch(ms: Match[], board: string) {
   const live = ms.find((m) => m.board === board && m.status === 'live' && m.player1_id && m.player2_id);

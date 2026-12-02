@@ -64,7 +64,7 @@ function Centre({ s }: { s: TournamentStore }) {
   const rows = useMemo(() => playerRows(d), [s.version]);
   const alerts = useMemo(() => buildAlerts(d, now, { offline: s.outbox.offline, waiting: s.outbox.size }), [s.version, now]);
   const prog = progress(d);
-  const planFinish = useMemo(() => (d.tournament.status === 'complete' ? null : new Date(planNight(d, now).finish).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })), [s.version, Math.floor(now / 60_000)]);
+  const planFinish = useMemo(() => (d.tournament.status === 'complete' ? null : new Date(planNight(d, now).finish).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })), [d.matches, d.tournament.config, d.entrants, Math.floor(now / 60_000)]);
   const boards = boardStatus(s);
   const freeBoards = boards.filter((b) => !b.live && !b.called).map((b) => b.board);
 
@@ -353,13 +353,14 @@ function PlayersPanel({ s, rows, now }: { s: TournamentStore; rows: ReturnType<t
 
 function ResultsPanel({ s }: { s: TournamentStore }) {
   const d = s.data!;
-  const recent = d.matches.filter((m) => m.status === 'complete' && m.player1_id && m.player2_id && m.completed_at).sort((a, b) => b.completed_at!.localeCompare(a.completed_at!)).slice(0, 8);
+  // finished matches don't change with each dart elsewhere: recompute only when the matches do
+  const recent = useMemo(() => d.matches.filter((m) => m.status === 'complete' && m.player1_id && m.player2_id && m.completed_at).sort((a, b) => b.completed_at!.localeCompare(a.completed_at!)).slice(0, 8)
+    .map((m) => ({ m, st: computeStats([{ match: m, tournament: d.tournament }], d.legs, s.visitsOf(m.id), undefined, { includeHandicap: true }) })), [d.matches, d.legs, d.tournament]);
   return (
     <Panel title="Latest results">
       {recent.length === 0 ? <p className="text-white/40">No results yet.</p> : (
         <div className="space-y-1">
-          {recent.map((m) => {
-            const st = computeStats([{ match: m, tournament: d.tournament }], d.legs, d.visits.filter((v) => v.match_id === m.id), undefined, { includeHandicap: true });
+          {recent.map(({ m, st }) => {
             const a = st.get(m.player1_id!), b = st.get(m.player2_id!);
             const n180 = (a?.n180 ?? 0) + (b?.n180 ?? 0);
             const hc = Math.max(a?.highestCheckout ?? 0, b?.highestCheckout ?? 0);

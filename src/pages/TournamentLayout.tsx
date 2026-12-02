@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { NavLink, Navigate, Route, Routes, useParams } from 'react-router-dom';
 import { memberships } from '../lib/backend';
 import { useRole, useTournament } from '../lib/store';
@@ -11,10 +11,10 @@ import Overview from './Overview';
 import GroupsPage from './GroupsPage';
 import KnockoutPage from './KnockoutPage';
 import MatchesPage from './MatchesPage';
-import StatsPage from './StatsPage';
+const StatsPage = lazy(() => import('./StatsPage'));
 import SetupPage from './SetupPage';
-import NightPlan from './NightPlan';
-import AdminPage from './AdminPage';
+const NightPlan = lazy(() => import('./NightPlan'));
+const AdminPage = lazy(() => import('./AdminPage'));
 
 const STAGE: Record<string, string> = { setup: 'Setting up', groups: 'Group stage', knockout: 'Knockout', complete: 'Complete' };
 
@@ -68,6 +68,7 @@ export default function TournamentLayout() {
       </Modal>
       <YouAreUp s={s} />
       <main className="mx-auto max-w-5xl px-4 pb-24 pt-4">
+        <Suspense fallback={<Spinner />}>
         <Routes>
           <Route index element={<Overview s={s} />} />
           <Route path="setup" element={isAdmin ? <SetupPage s={s} /> : <Navigate to=".." />} />
@@ -78,6 +79,7 @@ export default function TournamentLayout() {
           <Route path="plan" element={isAdmin ? <NightPlan s={s} /> : <Navigate to=".." />} />
           <Route path="admin" element={isAdmin ? <AdminPage s={s} /> : <Navigate to=".." />} />
         </Routes>
+        </Suspense>
       </main>
     </div>
   );
