@@ -69,6 +69,31 @@ describe('night plan', () => {
   });
 });
 
+describe('planned flow follows the group schedule, spaced out', () => {
+  it('one board: fixture order, nobody plays twice in a row, attendance first', () => {
+    const d = night({ boards: ['1'], schedule: { start: '19:00', legMins: 4, restMins: 0 } }, true);
+    const p = planNight(d, NOW);
+    const seq = p.items.filter((i) => i.stage === 'group').map((i) => d.matches.find((m) => m.id === i.id)!);
+    for (let i = 1; i < seq.length; i++) {
+      const prev = [seq[i - 1].player1_id, seq[i - 1].player2_id];
+      expect(prev.includes(seq[i].player1_id) || prev.includes(seq[i].player2_id)).toBe(false);
+    }
+    // close to the schedule: no match moves more than 2 places
+    seq.forEach((m, i) => expect(Math.abs(m.order_no - 1 - i)).toBeLessThanOrEqual(2));
+    // someone leaving early still goes first, then the schedule carries on
+    const leaver = planNight(night({ boards: ['1'], schedule: { start: '19:00', legMins: 4, restMins: 0, players: { H: { leave: '19:45' } } } }, true), NOW);
+    const first = leaver.items[0];
+    expect(first.p1 === 'H' || first.p2 === 'H').toBe(true);
+  });
+  it('several boards: a player gets at least one match off between games when possible', () => {
+    const p = planNight(night({ boards: ['1', '2'], schedule: { start: '19:00', legMins: 4, restMins: 0 } }, true), NOW);
+    for (const pid of P) {
+      const mine = p.items.filter((i) => i.stage === 'group' && (i.p1 === pid || i.p2 === pid)).sort((a, b) => a.start - b.start);
+      for (let i = 1; i < mine.length; i++) expect(mine[i].start - mine[i - 1].end).toBeGreaterThan(0);
+    }
+  });
+});
+
 describe('planning a night later today (testing early in the morning)', () => {
   it('at 04:28 a 16:00 start means this afternoon – even with a match already started at 04:00', () => {
     const now = new Date(2026, 11, 2, 4, 28).getTime();

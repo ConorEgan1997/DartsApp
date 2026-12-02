@@ -181,19 +181,21 @@ export function planNight(d: TournamentData, now = Date.now(), whatIf: PlanWhatI
     if (l !== null) leave.set(pid, l);
   }
   const playerFree = new Map<string, number>();
+  const lastEnd = new Map<string, number>(); // when each player's latest match ends (for spacing)
+  for (const m of d.matches) if (m.status === 'complete' && m.completed_at) for (const p of [m.player1_id, m.player2_id]) if (p) lastEnd.set(p, Math.max(lastEnd.get(p) ?? 0, Date.parse(m.completed_at)));
   const boardFree = new Map<string, number>(boards.map((b) => [b, t0]));
   const end = new Map<string, number>(doneEnd);
   const items: PlanItem[] = [];
   const place = (j: Job, board: string, s: number, e: number, status: PlanItem['status']) => {
     end.set(j.id, e);
     boardFree.set(board, Math.max(boardFree.get(board) ?? 0, e));
-    for (const p of [j.p1, j.p2]) if (p) playerFree.set(p, e + rest);
+    for (const p of [j.p1, j.p2]) if (p) { playerFree.set(p, e + rest); lastEnd.set(p, e); }
     items.push({ id: j.id, label: j.label, stage: j.stage, round: j.round, p1: j.p1, p2: j.p2, board, start: s, end: e, status, virtual: j.virtual, bestOf: j.bestOf });
   };
   // live and called matches keep their boards
   for (const j of jobs.filter((x) => x.fixed).sort((a, b) => a.fixed!.start - b.fixed!.start)) {
     const f = j.fixed!;
-    const s = f.status === 'called' ? Math.max(boardFree.get(f.board) ?? t0, t0) : f.start;
+    const s = f.status === 'called' ? Math.max(boardFree.get(f.board) ?? t0, t0, ...[j.p1, j.p2].map((p) => (p ? arrive.get(p) ?? 0 : 0))) : f.start;
     const e = f.status === 'called' ? s + dur(j.bestOf) : Math.max(f.end, t0 + MIN);
     place(j, f.board, s, e, f.status);
   }
@@ -211,16 +213,27 @@ export function planNight(d: TournamentData, now = Date.now(), whatIf: PlanWhatI
     for (const p of [j.p1, j.p2]) if (p) r = Math.max(r, playerFree.get(p) ?? 0, arrive.get(p) ?? 0);
     return r;
   };
+  // How the next match is chosen when a board frees up:
+  //  1. only matches whose players are here (arrived), free and rested can start; the board takes the earliest such start
+  //  2. attendance first: players who have to leave early go before everyone else
+  //  3. then the group schedule (fixture order)…
+  //  4. …except a match where someone would play again straight away is passed over for the next one in the
+  //     schedule whose players have sat out at least one match – so each player's games are spread out.
+  //     If every match would mean someone playing back-to-back, the best-rested one goes.
+  const groupDurs = jobs.filter((j) => j.stage === 'group').map((j) => dur(j.bestOf));
+  const spacing = Math.max(rest, groupDurs.length ? groupDurs.reduce((a, b) => a + b, 0) / groupDurs.length : 0);
+  const restedFor = (j: Job, at: number) => Math.min(...[j.p1, j.p2].map((p) => (p && lastEnd.has(p) ? at - lastEnd.get(p)! : Infinity)));
+  const priority = (a: Job, b: Job) => stageRank(a) - stageRank(b) || leaveRank(a) - leaveRank(b) || a.ri - b.ri || a.order - b.order;
   let guard = 0;
   while (pending.length && guard++ < 5000) {
     const [board, t] = [...boardFree.entries()].sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0], undefined, { numeric: true }))[0];
-    let best: { j: Job; r: number } | null = null;
-    for (const j of pending) {
-      const r = ready(j, t);
-      if (r === null) continue;
-      if (!best || r < best.r || (r === best.r && (stageRank(j) - stageRank(best.j) || leaveRank(j) - leaveRank(best.j) || j.ri - best.j.ri || j.order - best.j.order) < 0)) best = { j, r };
-    }
-    if (!best) break;
+    let rmin = Infinity;
+    const ready_: { j: Job; r: number }[] = [];
+    for (const j of pending) { const r = ready(j, t); if (r !== null) { ready_.push({ j, r }); rmin = Math.min(rmin, r); } }
+    if (!ready_.length) break;
+    const now_ = ready_.filter((x) => x.r === rmin).sort((a, b) => priority(a.j, b.j));
+    const best = now_.find((x) => restedFor(x.j, rmin) >= spacing)
+      ?? [...now_].sort((a, b) => restedFor(b.j, rmin) - restedFor(a.j, rmin) || priority(a.j, b.j))[0];
     place(best.j, board, best.r, best.r + dur(best.j.bestOf), 'planned');
     pending = pending.filter((x) => x !== best!.j);
   }
