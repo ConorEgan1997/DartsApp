@@ -34,8 +34,9 @@ export interface Backend {
   results(): Promise<Results>;
   /** Replace the planner summaries of these matches (rows for finished matches only). */
   saveMatchStats(matchIds: string[], rows: MatchSummary[]): Promise<void>;
-  /** Planner summaries for these players, newest first. */
-  matchStats(playerIds: string[]): Promise<MatchSummary[]>;
+  /** Planner summaries for these players from other tournaments, newest first, plus (from this tournament)
+   *  only which games have no trusted clock. This tournament's own games are worked out on the device. */
+  matchStats(playerIds: string[], tid: string): Promise<{ rows: MatchSummary[]; untimed: string[] }>;
   insert(table: Table, rows: Row[]): Promise<void>;
   update(table: Table, match: Row, patch: Row): Promise<void>;
   /** tid: the tournament, so other devices following it hear about the delete */
@@ -147,15 +148,17 @@ class SupabaseBackend implements Backend {
     if (r.error && /save_match_stats|could not find the function/i.test(r.error.message ?? '')) { this.noStats = true; return; } // part 9 not run yet
     this.ok(r);
   }
-  async matchStats(playerIds: string[]) {
-    if (!playerIds.length) return [];
-    const out: MatchSummary[] = [];
+  async matchStats(playerIds: string[], tid: string) {
+    const none = { rows: [] as MatchSummary[], untimed: [] as string[] };
+    if (!playerIds.length) return none;
+    const rows: MatchSummary[] = [];
     for (let i = 0; i < playerIds.length; i += 60) {
-      const r = await this.sb.from('match_stats').select('*').in('player_id', playerIds.slice(i, i + 60)).order('completed_at', { ascending: false }).limit(5000);
-      if (r.error) { if (/match_stats/.test(r.error.message ?? '')) return []; this.ok(r); }
-      out.push(...((r.data ?? []) as MatchSummary[]));
+      const r = await this.sb.from('match_stats').select('*').in('player_id', playerIds.slice(i, i + 60)).neq('tournament_id', tid).order('completed_at', { ascending: false }).limit(5000);
+      if (r.error) { if (/match_stats/.test(r.error.message ?? '')) return none; this.ok(r); }
+      rows.push(...((r.data ?? []) as MatchSummary[]));
     }
-    return out;
+    const u = await this.sb.from('match_stats').select('match_id').eq('tournament_id', tid).is('duration_s', null);
+    return { rows, untimed: [...new Set(((u.data ?? []) as { match_id: string }[]).map((x) => x.match_id))] };
   }
   async insert(table: Table, rows: Row[]) { if (rows.length) this.ok(await this.sb.from(table).insert(rows)); }
   async update(table: Table, match: Row, patch: Row) { this.ok(await this.sb.from(table).update(patch).match(match)); }
@@ -294,9 +297,12 @@ class LocalBackend implements Backend {
     const ids = new Set(matchIds);
     localStorage.setItem(this.statsKey, JSON.stringify([...this.readStats().filter((r) => !ids.has(r.match_id)), ...rows.filter((r) => ids.has(r.match_id))]));
   }
-  async matchStats(playerIds: string[]) {
-    const ids = new Set(playerIds);
-    return this.readStats().filter((r) => ids.has(r.player_id)).sort((a, b) => b.completed_at.localeCompare(a.completed_at));
+  async matchStats(playerIds: string[], tid: string) {
+    const ids = new Set(playerIds), all = this.readStats();
+    return {
+      rows: all.filter((r) => ids.has(r.player_id) && r.tournament_id !== tid).sort((a, b) => b.completed_at.localeCompare(a.completed_at)),
+      untimed: [...new Set(all.filter((r) => r.tournament_id === tid && r.duration_s === null).map((r) => r.match_id))],
+    };
   }
   async insert(table: Table, rows: Row[]) {
     this.net();

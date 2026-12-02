@@ -13,6 +13,12 @@ The version is shown at the bottom of the home page (`Oche v1.0.0 · build abc12
    working until it has been run.
 4. Version bump: `1.0.x` for fixes, `1.x.0` for small features, with an entry below.
 
+## 1.4.3 – 2 December 2026
+
+- **Less database use by the planner:** this tournament's games are worked out on the device (never
+  downloaded); only other tournaments' history is fetched, once per visit to the Plan / command
+  centre and then at most every 30 minutes (was every 10, and after every game).
+
 ## 1.4.2 – 2 December 2026
 
 - **Plan fidelity:** a finished game that's reopened (winning visit undone) and finished again keeps

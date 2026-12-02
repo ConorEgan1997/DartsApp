@@ -21,11 +21,11 @@ export default function NightPlan({ s }: { s: TournamentStore }) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30_000); return () => clearInterval(t); }, []);
   // players' history (match summaries) – loaded once, refreshed every 10 minutes
-  // history is fetched once, again after a game here finishes or is reopened, and at least every 10 minutes
-  useEffect(() => { s.loadModelData(); }, [s.modelData === null, Math.floor(now / 600_000)]);
+  // other tournaments' history: fetched once, refreshed at most every 30 minutes (tonight is worked out here)
+  useEffect(() => { s.loadModelData(); }, [Math.floor(now / 1_800_000)]);
   const history = s.modelData?.rows;
   // the model and plan depend on results, players, settings and history – not on each dart
-  const model = useMemo(() => modelFor(d, history ?? [], now, s.reopenedIds), [d.matches, d.tournament.config, history, Math.floor(now / 300_000)]);
+  const model = useMemo(() => modelFor(d, history ?? [], now, s.untimedIds), [d.matches, d.tournament.config, history, Math.floor(now / 300_000)]);
   const plan = useMemo(() => planNight(d, now, {}, model), [d.matches, d.entrants, d.groups, d.tournament.config, model, now]);
   const tips = useMemo(() => (plan.overBy ? suggestions(d, now, model) : []), [plan]);
   const started = d.tournament.status !== 'setup';

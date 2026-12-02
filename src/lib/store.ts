@@ -651,20 +651,22 @@ export class TournamentStore {
     if (prev === sig || (!force && prev === undefined && !rows.length)) return;
     this.statsSig.set(matchId, sig);
     this.queueOp({ kind: 'stats', matchIds: [matchId], rows });
-    this.modelData = null; // learn from it next time the plan is worked out
   }
 
   // ------------------------------------------------------------ prediction data (match summaries)
-  modelData: { rows: MatchSummary[]; at: number } | null = null;
+  // Tonight's games are worked out on the device from what it already has (no database reads).
+  // Only other tournaments' history is fetched: once, then at most every 30 minutes.
+  modelData: { rows: MatchSummary[]; untimed: Set<string>; at: number } | null = null;
   private modelP: Promise<MatchSummary[]> | null = null;
-  /** Summaries for this tournament's players (all their tournaments), cached for 10 minutes. */
   loadModelData(force = false): Promise<MatchSummary[]> {
-    if (!force && this.modelData && Date.now() - this.modelData.at < 600_000) return Promise.resolve(this.modelData.rows);
-    return (this.modelP ??= backend.matchStats(this.data!.entrants.map((e) => e.player_id))
-      .then((rows) => { this.modelData = { rows, at: Date.now() }; this.emit(); return rows; })
+    if (!force && this.modelData && Date.now() - this.modelData.at < 30 * 60_000) return Promise.resolve(this.modelData.rows);
+    return (this.modelP ??= backend.matchStats(this.data!.entrants.map((e) => e.player_id), this.id)
+      .then(({ rows, untimed }) => { this.modelData = { rows, untimed: new Set(untimed), at: Date.now() }; this.emit(); return rows; })
       .catch(() => this.modelData?.rows ?? [])
       .finally(() => { this.modelP = null; }));
   }
+  /** games with no trusted clock: reopened here, or flagged by the device that marked them */
+  get untimedIds() { return new Set([...this.reopened, ...(this.modelData?.untimed ?? [])]); }
   /** Rebuild summaries from every past match of these players (admin, occasionally). */
   async rebuildModelData(onProgress?: (done: number, total: number) => void) {
     const ids = this.data!.entrants.map((e) => e.player_id);
