@@ -43,7 +43,7 @@ export function isRealMatch(m: Match, cfg: TournamentConfig) {
 }
 
 /** The two summary rows for a finished match (empty if it isn't finished). */
-export function summarise(m: Match, st: MatchState, cfg: TournamentConfig, sameBoard: Match[] = []): MatchSummary[] {
+export function summarise(m: Match, st: MatchState, cfg: TournamentConfig, sameBoard: Match[] = [], opts: { untimed?: boolean } = {}): MatchSummary[] {
   if (!st.complete || !m.player1_id || !m.player2_id || m.status !== 'complete' || (m.result_type && m.result_type !== 'played')) return [];
   const dur = m.started_at && m.completed_at ? (Date.parse(m.completed_at) - Date.parse(m.started_at)) / 1000 : null;
   // tapped-through test matches teach nothing: a real leg takes well over a minute to throw and mark
@@ -58,8 +58,10 @@ export function summarise(m: Match, st: MatchState, cfg: TournamentConfig, sameB
       match_id: m.id, tournament_id: m.tournament_id, player_id: pid, opponent_id: opp, completed_at: m.completed_at ?? new Date().toISOString(),
       best_of: m.best_of, valid, legs_won: 0, legs_lost: 0, darts_won: 0, darts_lost: 0, conceded_darts: 0,
       points: 0, darts: 0, co_hits: 0, co_att: 0, visits: 0,
-      duration_s: dur !== null && dur > 30 && dur < 3 * 3600 ? Math.round(dur) : null,
-      changeover_s: change !== null && change >= 0 && change < 45 * 60 ? Math.round(change) : null,
+      // a game that was reopened (winning visit undone) and finished again: its clock includes the time it
+      // sat open, so its length and changeover aren't used – its darts still count
+      duration_s: !opts.untimed && dur !== null && dur > 30 && dur < 3 * 3600 ? Math.round(dur) : null,
+      changeover_s: !opts.untimed && change !== null && change >= 0 && change < 45 * 60 ? Math.round(change) : null,
     };
     for (const leg of st.legs) {
       if (!leg.winner) continue;
@@ -91,6 +93,8 @@ export interface Model {
   learnedFrom: { matches: number; legs: number; players: number; tonight: number };
   settings: Required<PredictSettings>;
   h2h: Map<string, { won: number; lost: number }>;
+  /** games whose clock isn't trusted (reopened after finishing) – left out of accuracy */
+  untimed?: Set<string>;
 }
 
 const key = (a: string, b: string) => `${a}|${b}`;
@@ -129,7 +133,10 @@ export function buildModel(rows: MatchSummary[], opts: PredictSettings & { tonig
   const accs = new Map<string, Acc>();
   const h2h = new Map<string, { won: number; lost: number }>();
   const paceOf = new Map<string, { s: number; w: number }>();
-  for (const p of paces) for (const pid of p.players) { const x = paceOf.get(pid) ?? { s: 0, w: 0 }; x.s += p.v * p.w; x.w += p.w; paceOf.set(pid, x); }
+  const medPace = wMedian(paces);
+  // one odd game (left open, a long break) can't swing a player's pace: each game counts between ½× and 2× the typical pace
+  const clip = (v: number) => (medPace ? Math.min(2 * medPace, Math.max(0.5 * medPace, v)) : v);
+  for (const p of paces) for (const pid of p.players) { const x = paceOf.get(pid) ?? { s: 0, w: 0 }; x.s += clip(p.v) * p.w; x.w += p.w; paceOf.set(pid, x); }
   for (const [pid, list] of byPlayer) {
     list.sort((a, b) => b.completed_at.localeCompare(a.completed_at));
     const a = acc(); let legsAgo = 0;

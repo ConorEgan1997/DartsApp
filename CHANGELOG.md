@@ -13,6 +13,15 @@ The version is shown at the bottom of the home page (`Oche v1.0.0 · build abc12
    working until it has been run.
 4. Version bump: `1.0.x` for fixes, `1.x.0` for small features, with an entry below.
 
+## 1.4.2 – 2 December 2026
+
+- **Plan fidelity:** a finished game that's reopened (winning visit undone) and finished again keeps
+  its darts in the learning but not its clock (it includes the time it sat open) – on every device,
+  and out of tonight's accuracy. A full reset makes its clock count again. One odd game can no
+  longer swing a player's pace (each game counts between ½× and 2× the typical pace).
+- **Plan updates per game, not per dart:** a game in progress is estimated from legs won and how long
+  it has been on; the live score inside a leg is no longer used.
+
 ## 1.4.1 – 2 December 2026
 
 - **Night plan keeps up with the night:** a game still going is estimated from both its score and how

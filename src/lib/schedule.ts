@@ -119,22 +119,26 @@ interface Job {
 export interface PlanWhatIf { groupBestOf?: number; koDelta?: number; extraBoards?: number; restMins?: number }
 
 /** Tonight's finished matches as summaries (so the model learns tonight even without stored history). */
-export function tonightSummaries(d: TournamentData): MatchSummary[] {
+export function tonightSummaries(d: TournamentData, untimed: Set<string> = new Set()): MatchSummary[] {
   const t = d.tournament;
   return d.matches.filter((m) => m.status === 'complete' && m.player1_id && m.player2_id && (m.result_type ?? 'played') === 'played')
-    .flatMap((m) => summarise(m, stateFor(m, t, d.legs, d.visits.filter((v) => v.match_id === m.id)), t.config, d.matches));
+    .flatMap((m) => summarise(m, stateFor(m, t, d.legs, d.visits.filter((v) => v.match_id === m.id)), t.config, d.matches, { untimed: untimed.has(m.id) }));
 }
 
 /** The prediction model for this tournament: stored history (any tournaments) plus tonight. */
-export function modelFor(d: TournamentData, history: MatchSummary[] = [], now = Date.now()): Model {
-  const tonight = tonightSummaries(d);
+export function modelFor(d: TournamentData, history: MatchSummary[] = [], now = Date.now(), untimed: Set<string> = new Set()): Model {
+  // a game the marking device flagged as reopened has no time in its stored summary: respect that here too
+  const stored = new Map(history.filter((r) => r.tournament_id === d.tournament.id).map((r) => [r.match_id, r]));
+  const flagged = new Set([...untimed, ...[...stored.values()].filter((r) => r.duration_s === null).map((r) => r.match_id)]);
+  const tonight = tonightSummaries(d, flagged);
   const ids = new Set(tonight.map((r) => r.match_id));
   const sc = d.tournament.config.schedule ?? {};
-  return buildModel([...history.filter((r) => !ids.has(r.match_id)), ...tonight], {
+  return withUntimed(flagged, buildModel([...history.filter((r) => !ids.has(r.match_id)), ...tonight], {
     tonight: d.tournament.id, fallbackLegMins: sc.legMins ?? DEFAULT_LEG_MINS, now,
     formHalfLife: sc.formHalfLife, shrinkLegs: sc.shrinkLegs, minH2HLegs: sc.minH2HLegs, months: sc.months,
-  });
+  }));
 }
+const withUntimed = (u: Set<string>, m: Model) => Object.assign(m, { untimed: u });
 
 export function planNight(d: TournamentData, now = Date.now(), whatIf: PlanWhatIf = {}, model?: Model): Plan {
   const cfg = d.tournament.config;
@@ -176,16 +180,11 @@ export function planNight(d: TournamentData, now = Date.now(), whatIf: PlanWhatI
     const onBoard = !!m.board && boards.includes(m.board);
     if (!onBoard && m.status !== 'live') return undefined;
     if (m.status === 'live') {
-      // what's left: the legs still to play from the current score, less how far into this leg they are
+      // what's left: from the legs won so far and how long it has been on – not dart by dart
       const x = est(m.player1_id, m.player2_id, m.best_of, [m.p1_legs, m.p2_legs]);
-      const st = stateFor(m, d.tournament, d.legs, d.visits.filter((v) => v.match_id === m.id));
-      const leg = st.currentLeg;
-      const startOf = (pid: string) => cfg.handicaps?.[pid] ?? cfg.startScore;
-      const into = leg ? 1 - (leg.remaining[m.player1_id!] + leg.remaining[m.player2_id!]) / (startOf(m.player1_id!) + startOf(m.player2_id!)) : 0;
-      const byScore = (x.mean - Math.min(0.9, Math.max(0, into)) * x.legSeconds) * 1000;
-      // and by the clock: a typical game this long minus the time it has been on (ignored once it's overrunning)
+      const byLegs = x.mean * 1000 - (x.legSeconds * 1000) / 2; // on average they're half-way through the current leg
       const byClock = est(m.player1_id, m.player2_id, m.best_of).mean * 1000 - (m.started_at ? now - Date.parse(m.started_at) : 0);
-      const left = Math.max(60_000, byClock > 0 ? (byScore + byClock) / 2 : byScore);
+      const left = Math.max(60_000, byClock > 0 ? (byLegs + byClock) / 2 : byLegs);
       varOf.set(m.id, (x.sd * 1000) ** 2 * 0.5);
       return { board: onBoard ? m.board! : OFF_BOARD, start: m.started_at ? Date.parse(m.started_at) : now, end: now + left, status: 'live' };
     }
@@ -348,7 +347,7 @@ export function planNight(d: TournamentData, now = Date.now(), whatIf: PlanWhatI
   const lastBoard = items.length ? items.reduce((a, b) => (b.end > a.end ? b : a)).board : boards[0];
   const spread = 1.28 * Math.sqrt(boardVar.get(lastBoard) ?? 0);
   // tonight's accuracy: predicted vs actual length of finished matches
-  const doneTonight = d.matches.filter((m) => m.status === 'complete' && (m.result_type ?? 'played') === 'played' && m.started_at && m.completed_at && m.player1_id && m.player2_id);
+  const doneTonight = d.matches.filter((m) => m.status === 'complete' && (m.result_type ?? 'played') === 'played' && m.started_at && m.completed_at && m.player1_id && m.player2_id && !M.untimed?.has(m.id));
   const errs = doneTonight.map((m) => ({ m, secs: (Date.parse(m.completed_at!) - Date.parse(m.started_at!)) / 1000 }))
     .filter((x) => x.secs > 60 && x.secs < 3 * 3600) // same as what the model learns from (no test taps, no forgotten matches)
     .map(({ m, secs }) => Math.abs(secs - est(m.player1_id, m.player2_id, m.best_of).mean) / 60);

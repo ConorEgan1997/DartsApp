@@ -61,6 +61,27 @@ function history() {
   return rows;
 }
 
+describe('fidelity: undone, reopened and reset games', () => {
+  it('a reopened game keeps its darts but not its clock', () => {
+    const m: Match = { ...blankMatch({ tournament_id: 't', stage: 'group', round: 'G', best_of: 1, player1_id: 'A', player2_id: 'B' }), bull_up_winner_id: 'A', status: 'complete', winner_id: 'A', p1_legs: 1, started_at: '2026-12-02T20:00:00Z', completed_at: '2026-12-02T20:50:00Z', board: '1' };
+    const vs: Visit[] = [180, 180, 141].map((t, i) => ({ id: 'r' + i, match_id: m.id, tournament_id: 't', leg_no: 1, seq: i * 2, player_id: 'A', darts: null, total: t, darts_used: 3, dbl_attempts: i === 2 ? 1 : 0 }));
+    const b: Visit[] = [60, 60].map((t, i) => ({ id: 'b' + i, match_id: m.id, tournament_id: 't', leg_no: 1, seq: i * 2 + 1, player_id: 'B', darts: null, total: t, darts_used: 3, dbl_attempts: 0 }));
+    const [a] = summarise(m, stateFor(m, T, [], [...vs, ...b]), cfg, [], { untimed: true });
+    expect(a.duration_s).toBeNull();
+    expect(a.changeover_s).toBeNull();
+    expect(a.darts_won).toBe(9);
+    expect(a.valid).toBe(true); // a real game that was corrected: its darts still teach the model
+  });
+  it('one game with a wildly long clock barely moves a player’s pace', () => {
+    const base = history();
+    const odd = base.map((r) => (r.match_id === 'm0' ? { ...r, duration_s: (r.duration_s ?? 0) * 8 } : r)); // left open for ages
+    const a = buildModel(base, { now: Date.UTC(2026, 11, 2) }), b = buildModel(odd, { now: Date.UTC(2026, 11, 2) });
+    expect(b.profiles.get('S')!.pace! / a.profiles.get('S')!.pace!).toBeLessThan(1.06);
+    expect(b.field.pace / a.field.pace).toBeLessThan(1.02); // the field uses medians
+    expect(b.factor / a.factor).toBeLessThan(1.05);
+  });
+});
+
 describe('the model', () => {
   it('learns who wins legs and how long they take', () => {
     const m = buildModel(history(), { now: Date.UTC(2026, 11, 2) });

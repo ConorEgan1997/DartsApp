@@ -286,6 +286,35 @@ describe('adjusts through the night', () => {
   });
 });
 
+describe('fidelity: undo, reset and reopen', () => {
+  it('follows the match as it is now, whatever happened to it', () => {
+    const d = night({ boards: ['1', '2'] }, true);
+    const m = d.matches[0];
+    const at = NOW + 30 * 60_000;
+    // finished on board 1 …
+    Object.assign(m, { board: '1', status: 'complete', winner_id: m.player1_id, p1_legs: 2, p2_legs: 1, bull_up_winner_id: m.player1_id, started_at: new Date(NOW).toISOString(), completed_at: new Date(NOW + 12 * 60_000).toISOString() });
+    expect(planNight(d, at).accuracy?.n).toBe(1);
+    // … then reopened (winning visit undone): live again at 1–1, board 1 busy, not in tonight's accuracy
+    Object.assign(m, { status: 'live', winner_id: null, p1_legs: 1, completed_at: null });
+    const reopened = planNight(d, at, {}, modelFor(d, [], at, new Set([m.id])));
+    const it1 = reopened.items.find((i) => i.id === m.id)!;
+    expect(it1.status).toBe('live');
+    expect(it1.end).toBeGreaterThan(at);
+    expect(reopened.items.filter((i) => i.board === '1' && i.id !== m.id).every((i) => i.start >= it1.end)).toBe(true);
+    // re-finished later: its stretched clock is kept out of accuracy and learning
+    Object.assign(m, { status: 'complete', winner_id: m.player1_id, p1_legs: 2, completed_at: new Date(at).toISOString() });
+    const refinished = planNight(d, at, {}, modelFor(d, [], at, new Set([m.id])));
+    expect(refinished.accuracy).toBeNull();
+    // … or reset completely: back to a called game on board 1 that starts now
+    Object.assign(m, { status: 'pending', winner_id: null, p1_legs: 0, p2_legs: 0, bull_up_winner_id: null, started_at: null, completed_at: null });
+    const reset = planNight(d, at);
+    const it2 = reset.items.find((i) => i.id === m.id)!;
+    expect(it2.status).toBe('called');
+    expect(it2.start).toBe(at);
+    expect(reset.items.filter((i) => i.id === m.id)).toHaveLength(1);
+  });
+});
+
 describe('gone home', () => {
   it('their matches leave the plan with a warning, and the caller never calls them', () => {
     const d = night({ schedule: { start: '19:00', legMins: 4, players: { A: { gone: true, leave: '19:00' } } } }, true);

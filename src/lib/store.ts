@@ -605,6 +605,7 @@ export class TournamentStore {
     for (const v of this.data!.visits.filter((v) => v.match_id === matchId)) this.remove('visits', { id: v.id });
     for (const l of this.data!.legs.filter((l) => l.match_id === matchId)) this.remove('legs', { id: l.id });
     const m = this.match(matchId)!;
+    if (this.reopened.delete(matchId)) this.saveReopened(); // played again from the start: its clock is right again
     this.updateMatch(matchId, { status: 'pending', bull_up_winner_id: null, bull_up_skipped: false, winner_id: null, p1_legs: 0, p2_legs: 0, started_at: null, completed_at: null, ...(notPlayed(m) ? { result_type: 'played' as const } : {}) });
     this.releaseMatch(matchId); // frees the marker so the match can start again cleanly
     this.syncStats(matchId, true);
@@ -623,6 +624,7 @@ export class TournamentStore {
       winner_id: st.winner, completed_at: st.complete ? m.completed_at ?? new Date().toISOString() : null,
     };
     const changed = (Object.keys(patch) as (keyof Match)[]).some((k) => (patch as any)[k] !== (m as any)[k]);
+    if (m.status === 'complete' && patch.status !== 'complete') this.reopened.add(matchId); // its clock is no longer trustworthy
     const justFinished = patch.status === 'complete' && m.status !== 'complete';
     if (changed) this.updateMatch(matchId, patch);
     // a match that is (or was) finished: its summary must follow, even if this device never sent it before
@@ -634,10 +636,15 @@ export class TournamentStore {
 
   /** Keep the planner's summary of this match in step with its result (sent only when it changes). */
   private statsSig = new Map<string, string>();
+  /** finished games that were reopened on this device (kept across reloads) */
+  get reopenedIds() { return this.reopened; }
+  private saveReopened() { try { localStorage.setItem('oche-reopened', JSON.stringify([...this.reopened].slice(-500))); } catch { /* ignore */ } }
+  private reopened = new Set<string>((() => { try { return JSON.parse(localStorage.getItem('oche-reopened') || '[]'); } catch { return []; } })());
   syncStats(matchId: string, force = false) {
     const m = this.match(matchId);
     if (!m) return;
-    const rows = summarise(m, this.state(m), this.cfg, this.data!.matches);
+    if (this.reopened.has(matchId)) this.saveReopened();
+    const rows = summarise(m, this.state(m), this.cfg, this.data!.matches, { untimed: this.reopened.has(matchId) });
     const sig = JSON.stringify(rows);
     const prev = this.statsSig.get(matchId);
     // skip only when nothing changed, or for a match that has never been finished (nothing to remove)
