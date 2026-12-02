@@ -7,7 +7,8 @@ import { buildModel, matchSeconds, summarise, type MatchSummary, type Model } fr
 import { stateFor } from './stats';
 import type { Match, TournamentConfig, TournamentData } from './types';
 
-export interface PlayerTimes { arrive?: string; leave?: string; here?: boolean }
+/** gone: left for the night – never called again, their remaining matches flagged for a walkover/void */
+export interface PlayerTimes { arrive?: string; leave?: string; here?: boolean; gone?: boolean }
 export interface ScheduleConfig {
   start?: string;       // 'HH:MM'
   finishBy?: string;    // 'HH:MM'
@@ -63,7 +64,7 @@ export function legMinutes(d: Pick<TournamentData, 'matches'>, cfg: TournamentCo
 /** Players who said they're arriving later and haven't been marked here yet. */
 export function awayPlayers(cfg: TournamentConfig) {
   const out = new Set<string>();
-  for (const [pid, t] of Object.entries(cfg.schedule?.players ?? {})) if (t.arrive && !t.here) out.add(pid);
+  for (const [pid, t] of Object.entries(cfg.schedule?.players ?? {})) if ((t.arrive && !t.here) || t.gone) out.add(pid);
   return out;
 }
 /** Leave-by times (ms) for players leaving early. */
@@ -212,6 +213,9 @@ export function planNight(d: TournamentData, now = Date.now(), whatIf: PlanWhatI
 
   // ---------------------------------------------------------- who can play when
   const away = awayPlayers(cfg);
+  const gone = new Set(Object.entries(sc.players ?? {}).filter(([, t]) => t.gone).map(([p]) => p));
+  const goneJobs = jobs.filter((j) => !j.fixed && ((j.p1 && gone.has(j.p1)) || (j.p2 && gone.has(j.p2))));
+  for (const j of goneJobs) jobs.splice(jobs.indexOf(j), 1);
   const arrive = new Map<string, number>();
   const leave = new Map<string, number>();
   for (const [pid, t] of Object.entries(sc.players ?? {})) {
@@ -303,6 +307,10 @@ export function planNight(d: TournamentData, now = Date.now(), whatIf: PlanWhatI
   for (const [pid, l] of leave) {
     const late = items.filter((i) => (i.p1 === pid || i.p2 === pid) && i.end > l);
     if (late.length) warnings.push({ level: 'warn', text: `${name(pid)} leaves at ${hhmm(l)} but ${late.length === 1 ? 'a match is' : `${late.length} matches are`} planned after that (last ends ${hhmm(Math.max(...late.map((i) => i.end)))}).`, players: [pid] });
+  }
+  for (const pid of gone) {
+    const n = goneJobs.filter((j) => j.p1 === pid || j.p2 === pid).length;
+    if (n) warnings.push({ level: 'warn', text: `${name(pid)} has gone home with ${n} match${n > 1 ? 'es' : ''} left – award walkovers or void them in Matches (left out of the plan).`, players: [pid] });
   }
   if (!cfg.boards?.length) warnings.push({ level: 'info', text: 'No boards set up – planned as if you have one board. Set your boards in Admin → Board caller.' });
   if (jobs.length > items.length) warnings.push({ level: 'info', text: `${jobs.length - items.length} match(es) couldn't be planned.` });

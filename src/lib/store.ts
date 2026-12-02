@@ -339,6 +339,29 @@ export class TournamentStore {
     await this.setSchedule({ players });
     if (patch.here && this.cfg.autoCall) this.callBoards(); // they're here: maybe a board can use them now
   }
+  /** Start the plan again: times, arrivals, leavers and who's here are cleared (learning settings are kept). */
+  async resetSchedule() {
+    const { formHalfLife, shrinkLegs, minH2HLegs, months } = this.cfg.schedule ?? {};
+    await this.updateConfig({ schedule: Object.fromEntries(Object.entries({ formHalfLife, shrinkLegs, minH2HLegs, months }).filter(([, v]) => v !== undefined)) });
+    if (this.cfg.autoCall) this.callBoards(); // anyone held back is free to be called again
+  }
+  /** Here / not here yet / gone home, from the plan or the command centre. */
+  async setPlayerStatus(pid: string, status: 'here' | 'away' | 'gone') {
+    const t = this.cfg.schedule?.players?.[pid] ?? {};
+    const nowHM = new Date().toTimeString().slice(0, 5);
+    if (status === 'here') return this.setPlayerTimes(pid, { here: t.arrive ? true : undefined, gone: undefined });
+    if (status === 'gone') {
+      await this.setPlayerTimes(pid, { gone: true, leave: t.leave ?? nowHM });
+      for (const m of this.data!.matches.filter((m) => m.status === 'pending' && m.board && !m.bull_up_winner_id && !m.bull_up_skipped && (m.player1_id === pid || m.player2_id === pid))) this.uncall(m.id);
+      if (this.cfg.autoCall) this.callBoards();
+      return;
+    }
+    // not here (yet): needs an arrival time to wait for – now, if none was given
+    await this.setPlayerTimes(pid, { arrive: t.arrive ?? nowHM, here: false, gone: undefined });
+    for (const m of this.data!.matches.filter((m) => m.status === 'pending' && m.board && !m.bull_up_winner_id && !m.bull_up_skipped && (m.player1_id === pid || m.player2_id === pid))) this.uncall(m.id);
+    if (this.cfg.autoCall) this.callBoards();
+  }
+
   /** Re-number unplayed, uncalled group fixtures in the plan's order (the board caller follows it). */
   applyPlanOrder(ids: string[]) {
     const open = this.data!.matches.filter((m) => m.stage === 'group' && m.status === 'pending' && !m.board && ids.includes(m.id));

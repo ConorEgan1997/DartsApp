@@ -122,9 +122,7 @@ function Players({ s, plan }: { s: TournamentStore; plan: Plan }) {
               <div className="min-w-0">
                 <div className="truncate font-medium">{s.name(pid)}</div>
                 <div className="flex flex-wrap items-center gap-1 text-[11px] text-white/45">
-                  {t.arrive && (t.here ? <Pill tone="green">Here</Pill> : (
-                    <button onClick={() => { s.setPlayerTimes(pid, { here: true }); toastOk(`${s.name(pid)} is here`); }} className="rounded-full bg-oche-500 px-2 py-0.5 font-semibold text-board-950">Mark here</button>
-                  ))}
+                  <PlayerStatus s={s} pid={pid} />
                   <span className="sm:hidden">{first ? `${ms.length} to play · ${hhmm(first)}–${hhmm(last!)}` : ''}</span>
                 </div>
               </div>
@@ -135,7 +133,8 @@ function Players({ s, plan }: { s: TournamentStore; plan: Plan }) {
           );
         })}
       </Card>
-      <p className="text-xs text-white/40">A player with an arrival time isn't called until you tap <b>Mark here</b> (also in the command centre). Clear a time to remove it.</p>
+      <p className="text-xs text-white/40">A player who's <b>not here</b> isn't called until you mark them <b>here</b> (also in the command centre). <b>Gone home</b>: never called again, and their matches are flagged for a walkover or void. Clear a time to remove it.</p>
+      <ResetPlan s={s} />
     </>
   );
 }
@@ -222,5 +221,35 @@ function HowItWorks({ s, plan }: { s: TournamentStore; plan: Plan }) {
         <p className="text-xs text-white/40">Finished matches are added automatically, so this is only needed once for older tournaments (or after setup part 9).</p>
       </div>
     </details>
+  );
+}
+
+type Status = 'here' | 'away' | 'gone';
+export function playerStatus(s: TournamentStore, pid: string): Status {
+  const t = s.cfg.schedule?.players?.[pid] ?? {};
+  return t.gone ? 'gone' : t.arrive && !t.here ? 'away' : 'here';
+}
+/** Here / not here / gone home – can be changed any time. */
+function PlayerStatus({ s, pid }: { s: TournamentStore; pid: string }) {
+  const st = playerStatus(s, pid);
+  return (
+    <select aria-label={`${s.name(pid)} status`} value={st}
+      onChange={(e) => { const v = e.target.value as Status; s.setPlayerStatus(pid, v); toastOk(`${s.name(pid)}: ${v === 'here' ? 'here' : v === 'away' ? 'not here' : 'gone home'}`); }}
+      className={cx('rounded-full border-0 py-0.5 pl-2 pr-6 text-[11px] font-semibold outline-none',
+        st === 'here' ? 'bg-oche-500/15 text-oche-400' : st === 'away' ? 'bg-amber-400/15 text-amber-300' : 'bg-flight-500/15 text-flight-400')}>
+      <option value="here">Here</option>
+      <option value="away">Not here</option>
+      <option value="gone">Gone home</option>
+    </select>
+  );
+}
+
+function ResetPlan({ s }: { s: TournamentStore }) {
+  const confirm = useConfirm();
+  return (
+    <Button variant="ghost" className="w-full text-flight-400 sm:w-auto" onClick={async () => {
+      if (!(await confirm({ title: 'Reset the plan?', body: 'Clears the start and finish times, every arrival and leave time, and who is here / gone home – everyone becomes available again. Learning settings, results and the fixture order are kept.', confirm: 'Reset plan', danger: true }))) return;
+      await s.resetSchedule(); toastOk('Plan reset');
+    }}>Reset plan</Button>
   );
 }

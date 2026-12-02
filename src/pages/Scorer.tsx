@@ -401,8 +401,9 @@ function Live({ s, m, st, back }: { s: TournamentStore; m: Match; st: MatchState
 
       {mode === 'total' ? (
         <div className="flex flex-1 flex-col px-2 safe-bottom">
-          <div className="mb-1.5 flex h-14 items-center justify-center rounded-2xl bg-board-900 font-display text-5xl font-bold tabular">
+          <div className={cx('relative mb-1.5 flex h-14 items-center rounded-2xl bg-board-900 font-display text-5xl font-bold tabular', entry ? 'justify-start pl-5' : 'justify-center')}>
             {entry || <span className="text-2xl text-white/25">{s.name(thrower)} to throw</span>}
+            {entry && <LeftPreview rem={rem} typed={parseInt(entry, 10)} rule={rule} />}
           </div>
           <div className="mb-1.5 grid grid-cols-5 gap-1.5">
             {[0, 26, 41, 45, 60, 81, 85, 100, 140, 180].map((q) => (
@@ -667,4 +668,20 @@ function AwardedResult({ s, m, back }: { s: TournamentStore; m: Match; back: str
       {kiosk ? <Button className="mt-6" onClick={kiosk.done}>Done</Button> : <Link to={back} className="mt-6 text-oche-400 underline">Back</Link>}
     </div>
   );
+}
+
+/** While a total is being typed: what would be left (and a way out), before Enter – for "what do I need?" */
+function LeftPreview({ rem, typed, rule }: { rem: number; typed: number; rule: TournamentStore['cfg']['outRule'] }) {
+  let text: string, tone = 'text-white/60';
+  if (!Number.isInteger(typed) || typed > 180 || IMPOSSIBLE_VISITS.has(typed)) { text = 'not possible'; tone = 'text-flight-400'; }
+  else {
+    const r = evalVisit(rem, { darts: null, total: typed, darts_used: 3, dbl_attempts: 0 }, rule);
+    if (r.bust) { text = 'bust'; tone = 'text-flight-400'; }
+    else if (r.after === 0) { text = 'game shot'; tone = 'text-oche-400'; }
+    else {
+      const route = checkoutRoute(r.after, rule);
+      text = `${r.after} left${route ? ` · ${route.map(dartLabel).join(' ')}` : ''}`;
+    }
+  }
+  return <span data-testid="left-preview" className={cx('absolute right-3 top-1/2 max-w-[58%] -translate-y-1/2 truncate text-right font-sans text-sm font-semibold', tone)}>{text}</span>;
 }

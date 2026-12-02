@@ -337,8 +337,8 @@ function PlayersPanel({ s, rows, now }: { s: TournamentStore; rows: ReturnType<t
         {list.map((r) => r.state === 'away' ? (
           <div key={r.playerId} className="flex items-center gap-2 rounded-lg bg-board-800/60 px-2 py-1.5">
             <span className="min-w-0 flex-1 truncate font-medium">{s.name(r.playerId)}</span>
-            <span className="text-[11px] text-white/40">{s.cfg.schedule?.players?.[r.playerId]?.arrive ? `due ${s.cfg.schedule.players[r.playerId].arrive}` : ''}</span>
-            <button onClick={() => { s.setPlayerTimes(r.playerId, { here: true }); toastOk(`${s.name(r.playerId)} is here`); }} className="rounded-full bg-oche-500 px-2.5 py-0.5 text-[11px] font-semibold text-board-950">Here ✓</button>
+            <span className="text-[11px] text-white/40">{s.cfg.schedule?.players?.[r.playerId]?.gone ? 'gone home' : s.cfg.schedule?.players?.[r.playerId]?.arrive ? `due ${s.cfg.schedule.players[r.playerId].arrive}` : ''}</span>
+            <button onClick={() => { s.setPlayerStatus(r.playerId, 'here'); toastOk(`${s.name(r.playerId)} is here`); }} className="rounded-full bg-oche-500 px-2.5 py-0.5 text-[11px] font-semibold text-board-950">Here ✓</button>
           </div>
         ) : (
           <Link key={r.playerId} to={r.matchId ? `/t/${s.id}/match/${r.matchId}` : `/players/${r.playerId}`} className="flex items-center gap-2 rounded-lg bg-board-800/60 px-2 py-1.5 hover:bg-board-800">

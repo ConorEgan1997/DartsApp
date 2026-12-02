@@ -24,7 +24,7 @@ export function buildQueue(d: TournamentData): QueueItem[] {
     if (m.marker_player_id && !where.has(m.marker_player_id)) where.set(m.marker_player_id, `${name(d, m.marker_player_id)} marking${m.board ? ` Board ${m.board}` : ''}`);
   }
   const sc = d.tournament.config.schedule;
-  for (const p of awayPlayers(d.tournament.config)) if (!where.has(p)) where.set(p, `${name(d, p)} not here yet${sc?.players?.[p]?.arrive ? ` (expected ${sc.players[p].arrive})` : ''}`);
+  for (const p of awayPlayers(d.tournament.config)) if (!where.has(p)) where.set(p, sc?.players?.[p]?.gone ? `${name(d, p)} has gone home` : `${name(d, p)} not here yet${sc?.players?.[p]?.arrive ? ` (expected ${sc.players[p].arrive})` : ''}`);
   return ms
     .filter((m) => m.status === 'pending' && !m.board && playing(m))
     .sort((a, b) => (a.stage === 'group' ? 0 : 1) - (b.stage === 'group' ? 0 : 1) || koRound(a) - koRound(b) || a.order_no - b.order_no)

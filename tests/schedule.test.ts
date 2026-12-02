@@ -163,6 +163,17 @@ describe('planning a night later today (testing early in the morning)', () => {
   });
 });
 
+describe('gone home', () => {
+  it('their matches leave the plan with a warning, and the caller never calls them', () => {
+    const d = night({ schedule: { start: '19:00', legMins: 4, players: { A: { gone: true, leave: '19:00' } } } }, true);
+    const p = planNight(d, NOW);
+    expect(p.items.some((i) => i.p1 === 'A' || i.p2 === 'A')).toBe(false);
+    expect(p.warnings.some((w) => /A has gone home with 3 matches left/.test(w.text))).toBe(true);
+    const calls = callMatches(d.matches, ['1', '2'], undefined, { away: new Set(['A']) });
+    expect(calls.every((c) => { const m = d.matches.find((x) => x.id === c.id)!; return m.player1_id !== 'A' && m.player2_id !== 'A'; })).toBe(true);
+  });
+});
+
 describe('board caller with arrivals and leavers', () => {
   it("doesn't call someone who isn't here yet, and calls an early leaver's match first", () => {
     const d = night({}, true);
