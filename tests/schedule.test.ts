@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { expectedLegs, planNight, suggestions } from '../src/lib/schedule';
+import { expectedLegs, modelFor, planNight, suggestions } from '../src/lib/schedule';
 import { buildGroupFixtures, callMatches, defaultConfig } from '../src/lib/tournament';
 import type { Group, TournamentConfig, TournamentData } from '../src/lib/types';
 
@@ -31,11 +31,16 @@ describe('night plan', () => {
       const mine = p.items.filter((i) => i.p1 === pid || i.p2 === pid).sort((x, y) => x.start - y.start);
       for (let i = 1; i < mine.length; i++) expect(mine[i].start).toBeGreaterThanOrEqual(mine[i - 1].end); // never two at once
     }
-    // the rest time never leaves a board empty while a match could be played: group games run without gaps
+    // the rest time never leaves a board empty while a match could be played: group games follow on,
+    // with just the changeover (calling, chalking, bull-up) between them
+    const co = p.model.field.changeover * 1000;
+    expect(co).toBe(150_000); // default until changeovers have been seen
     for (const b of ['1', '2']) {
       const g = p.items.filter((i) => i.board === b && i.stage === 'group').sort((x, y) => x.start - y.start);
-      for (let i = 1; i < g.length; i++) expect(g[i].start).toBe(g[i - 1].end);
+      for (let i = 1; i < g.length; i++) expect(g[i].start).toBe(g[i - 1].end + co);
     }
+    expect(p.finishRange[0]).toBeLessThan(p.finish);
+    expect(p.finishRange[1]).toBeGreaterThan(p.finish);
     const ko = p.items.filter((i) => i.stage === 'ko');
     expect(Math.min(...ko.map((i) => i.start))).toBeGreaterThanOrEqual(p.groupsEnd!);
     expect(p.items[0].start).toBe(NOW);
@@ -96,6 +101,42 @@ describe('planned flow follows the group schedule, spaced out', () => {
       const mine = p.items.filter((i) => i.stage === 'group' && (i.p1 === pid || i.p2 === pid)).sort((a, b) => a.start - b.start);
       for (let i = 1; i < mine.length; i++) expect(mine[i].start - mine[i - 1].end).toBeGreaterThan(0);
     }
+  });
+});
+
+describe('predictions from history and tonight', () => {
+  const hist = (pid: string, opp: string, won: number, lost: number, dWon: number, conc: number, avg: number, i: number) => {
+    const darts = (won + lost) * 20;
+    return { match_id: 'h' + i + pid, tournament_id: 'old', player_id: pid, opponent_id: opp, completed_at: new Date(Date.UTC(2026, 10, 1, 20, i)).toISOString(), best_of: 3, valid: true,
+      legs_won: won, legs_lost: lost, darts_won: won * dWon, darts_lost: lost * 20, conceded_darts: lost * conc, points: (avg / 3) * darts, darts, co_hits: won, co_att: won * 3, visits: Math.round(darts / 3), duration_s: Math.round(darts / 3) * 2 * 15, changeover_s: 120 };
+  };
+  it('a mismatch is planned shorter than an even match', () => {
+    const rows = [];
+    for (let i = 0; i < 20; i++) rows.push(hist('A', 'X', 2, 0, 15, 0, 95, i), hist('B', 'X', 0, 2, 27, 15, 40, 100 + i), hist('C', 'X', 2, 1, 21, 21, 60, 200 + i), hist('D', 'X', 1, 2, 21, 21, 60, 300 + i));
+    const d = night({}, true);
+    const m = modelFor(d, rows as any, NOW);
+    expect(m.field.changeover).toBe(120); // learned from history
+    const p = planNight(d, NOW, {}, m);
+    const len = (a: string, b: string) => { const i = p.items.find((x) => (x.p1 === a && x.p2 === b) || (x.p1 === b && x.p2 === a))!; return i.end - i.start; };
+    expect(len('A', 'B')).toBeLessThan(len('C', 'D'));
+  });
+  it('tonight’s finished matches teach it tonight’s pace', () => {
+    const d = night({}, true);
+    const before = planNight(d, NOW);
+    // two matches tonight took 20 minutes each for a 2–1 (much slower than 4 min a leg)
+    for (const m of d.matches.slice(0, 2)) Object.assign(m, { status: 'complete', winner_id: m.player1_id, p1_legs: 2, p2_legs: 1, bull_up_winner_id: m.player1_id, started_at: new Date(NOW - 40 * 60_000).toISOString(), completed_at: new Date(NOW - 20 * 60_000).toISOString() });
+    let n = 0;
+    for (const m of d.matches.slice(0, 2)) for (const leg of [1, 2, 3]) {
+      const w = leg === 2 ? m.player2_id! : m.player1_id!, l = w === m.player1_id ? m.player2_id! : m.player1_id!;
+      const first = leg === 2 ? m.player2_id! : m.player1_id!; // alternate starts
+      const seqs = first === w ? [w, l, w, l, w] : [l, w, l, w, l, w];
+      let seq = 0, rem = 501;
+      for (const pid of seqs) { const t = pid === w ? (rem > 180 ? 180 : rem) : 26; if (pid === w) rem -= t; d.visits.push({ id: 'x' + n++, match_id: m.id, tournament_id: 't', leg_no: leg, seq: seq++, player_id: pid, darts: null, total: t, darts_used: 3, dbl_attempts: pid === w && rem === 0 ? 1 : 0 }); }
+    }
+    const after = planNight(d, NOW);
+    expect(after.model.learnedFrom.tonight).toBe(2);
+    expect(after.finish - NOW).toBeGreaterThan((before.finish - NOW) * 1.3);
+    expect(after.accuracy?.n).toBe(2);
   });
 });
 

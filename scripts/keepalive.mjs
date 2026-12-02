@@ -44,6 +44,9 @@ else console.log('✓ rankings feed');
   await sb.removeAllChannels(); await other.removeAllChannels(); await other.auth.signOut();
 }
 
+const { error: statsErr } = await sb.from('match_stats').select('match_id').limit(1);
+console.log(statsErr ? '⚠️  setup part 9 (009_match_stats.sql) not run yet – the planner learns from tonight only' : '✓ planner history (part 9)');
+
 const { error: perfErr } = await sb.rpc('my_tournaments');
 console.log(perfErr ? '⚠️  setup part 8 (008_performance.sql) not run yet – everything works, just uses more database time' : '✓ performance setup (part 8)');
 

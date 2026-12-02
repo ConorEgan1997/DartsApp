@@ -10,7 +10,9 @@ export type Op =
   | { kind: 'remove'; table: string; key: Record<string, any> }
   | { kind: 'release'; matchId: string }
   /** Board caller: put a match on a board. Checked on the server so two devices can't call clashing matches. */
-  | { kind: 'call'; matchId: string; board: string; marker: string | null; force?: boolean };
+  | { kind: 'call'; matchId: string; board: string; marker: string | null; force?: boolean }
+  /** Planner summaries of finished matches (rows empty = remove) */
+  | { kind: 'stats'; matchIds: string[]; rows: any[] };
 
 export interface QueuedOp { id: string; op: Op; tries: number }
 

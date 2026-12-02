@@ -3,6 +3,8 @@
 // and warnings (over time, someone leaving before their last match). Also feeds the board caller:
 // players not here yet are never called, and players leaving early get their matches first.
 import { bracketOrder, buildGroupFixtures, roundLabel, roundName } from './tournament';
+import { buildModel, matchSeconds, summarise, type MatchSummary, type Model } from './predict';
+import { stateFor } from './stats';
 import type { Match, TournamentConfig, TournamentData } from './types';
 
 export interface PlayerTimes { arrive?: string; leave?: string; here?: boolean }
@@ -12,6 +14,11 @@ export interface ScheduleConfig {
   legMins?: number;     // minutes per leg if nothing has been played yet (default 4)
   restMins?: number;    // minimum rest between a player's matches (default 5)
   players?: Record<string, PlayerTimes>;
+  // match-length predictions
+  formHalfLife?: number; // legs until a leg counts half (default 50)
+  shrinkLegs?: number;   // how quickly a player's own numbers take over from the field average (default 10 legs)
+  minH2HLegs?: number;   // legs two players must have played each other before head-to-head counts (default 10)
+  months?: number;       // only learn from the last N months (0 = all)
 }
 
 export const DEFAULT_LEG_MINS = 4;
@@ -76,6 +83,11 @@ export interface Plan {
   items: PlanItem[];
   start: number; finish: number; groupsEnd: number | null;
   legMins: number; learned: boolean; boards: string[];
+  /** likely finish range (about 8 nights in 10 finish inside it) */
+  finishRange: [number, number];
+  model: Model;
+  /** how close the model was on tonight's finished matches */
+  accuracy: { mae: number; n: number } | null;
   warnings: { level: 'warn' | 'info'; text: string; players?: string[] }[];
   overBy: number | null; // minutes past finish-by
 }
@@ -89,12 +101,33 @@ interface Job {
 /** Overrides for "what if" suggestions. */
 export interface PlanWhatIf { groupBestOf?: number; koDelta?: number; extraBoards?: number; restMins?: number }
 
-export function planNight(d: TournamentData, now = Date.now(), whatIf: PlanWhatIf = {}): Plan {
+/** Tonight's finished matches as summaries (so the model learns tonight even without stored history). */
+export function tonightSummaries(d: TournamentData): MatchSummary[] {
+  const t = d.tournament;
+  return d.matches.filter((m) => m.status === 'complete' && m.player1_id && m.player2_id && (m.result_type ?? 'played') === 'played')
+    .flatMap((m) => summarise(m, stateFor(m, t, d.legs, d.visits.filter((v) => v.match_id === m.id)), t.config, d.matches));
+}
+
+/** The prediction model for this tournament: stored history (any tournaments) plus tonight. */
+export function modelFor(d: TournamentData, history: MatchSummary[] = [], now = Date.now()): Model {
+  const tonight = tonightSummaries(d);
+  const ids = new Set(tonight.map((r) => r.match_id));
+  const sc = d.tournament.config.schedule ?? {};
+  return buildModel([...history.filter((r) => !ids.has(r.match_id)), ...tonight], {
+    tonight: d.tournament.id, fallbackLegMins: sc.legMins ?? DEFAULT_LEG_MINS, now,
+    formHalfLife: sc.formHalfLife, shrinkLegs: sc.shrinkLegs, minH2HLegs: sc.minH2HLegs, months: sc.months,
+  });
+}
+
+export function planNight(d: TournamentData, now = Date.now(), whatIf: PlanWhatIf = {}, model?: Model): Plan {
   const cfg = d.tournament.config;
   const sc = cfg.schedule ?? {};
   const name = (id: string | null) => (id ? d.players.find((p) => p.id === id)?.name ?? '?' : 'TBC');
   const { start: startAbs, toAbs } = nightClock(d, sc, now);
   const lm = legMinutes(d, cfg);
+  const M = model ?? modelFor(d, [], now);
+  const changeover = M.field.changeover * 1000;
+  const est = (p1: string | null, p2: string | null, bo: number, won?: [number, number]) => matchSeconds(M, p1, p2, bo, won);
   const rest = (whatIf.restMins ?? sc.restMins ?? DEFAULT_REST_MINS) * MIN;
   let boards = (cfg.boards ?? []).filter((b) => !cfg.boardsOut?.includes(b));
   if (!boards.length) boards = ['1'];
@@ -104,7 +137,8 @@ export function planNight(d: TournamentData, now = Date.now(), whatIf: PlanWhatI
     const base = bo || (stage === 'plate' ? cfg.lengths.plate : cfg.lengths[round] ?? cfg.lengths.QF);
     return whatIf.koDelta && round !== 'F' ? Math.max(1, base + whatIf.koDelta) : base;
   };
-  const dur = (bo: number) => expectedLegs(bo) * lm.mins * MIN;
+  const dur = (bo: number, p1: string | null = null, p2: string | null = null) => est(p1, p2, bo).mean * 1000;
+  const varOf = new Map<string, number>(); // spread of each match's length (ms²)
 
   // ---------------------------------------------------------- the jobs: real matches, plus what's still to come
   const jobs: Job[] = [];
@@ -122,11 +156,17 @@ export function planNight(d: TournamentData, now = Date.now(), whatIf: PlanWhatI
   function fixedOf(m: Match): Job['fixed'] {
     if (!m.board || !boards.includes(m.board)) return undefined;
     if (m.status === 'live') {
-      const played = m.p1_legs + m.p2_legs;
-      const left = Math.max(0.5, expectedLegs(m.best_of) - played - 0.5);
-      return { board: m.board, start: m.started_at ? Date.parse(m.started_at) : now, end: now + left * lm.mins * MIN, status: 'live' };
+      // what's left: the legs still to play from the current score, less how far into this leg they are
+      const x = est(m.player1_id, m.player2_id, m.best_of, [m.p1_legs, m.p2_legs]);
+      const st = stateFor(m, d.tournament, d.legs, d.visits.filter((v) => v.match_id === m.id));
+      const leg = st.currentLeg;
+      const startOf = (pid: string) => cfg.handicaps?.[pid] ?? cfg.startScore;
+      const into = leg ? 1 - (leg.remaining[m.player1_id!] + leg.remaining[m.player2_id!]) / (startOf(m.player1_id!) + startOf(m.player2_id!)) : 0;
+      const left = Math.max(60_000, (x.mean - Math.min(0.9, Math.max(0, into)) * x.legSeconds) * 1000);
+      varOf.set(m.id, (x.sd * 1000) ** 2 * 0.5);
+      return { board: m.board, start: m.started_at ? Date.parse(m.started_at) : now, end: now + left, status: 'live' };
     }
-    if (m.status === 'pending' && m.player1_id && m.player2_id) return { board: m.board, start: now, end: now + dur(m.best_of), status: 'called' };
+    if (m.status === 'pending' && m.player1_id && m.player2_id) return { board: m.board, start: now, end: now + dur(m.best_of, m.player1_id, m.player2_id), status: 'called' };
   }
   // knockout (and plate): the real bracket if it's been drawn, else the bracket that will be drawn
   const koDrawn = d.matches.some((m) => m.stage === 'ko');
@@ -186,9 +226,12 @@ export function planNight(d: TournamentData, now = Date.now(), whatIf: PlanWhatI
   const boardFree = new Map<string, number>(boards.map((b) => [b, t0]));
   const end = new Map<string, number>(doneEnd);
   const items: PlanItem[] = [];
+  const boardVar = new Map<string, number>(boards.map((b) => [b, 0]));
   const place = (j: Job, board: string, s: number, e: number, status: PlanItem['status']) => {
     end.set(j.id, e);
-    boardFree.set(board, Math.max(boardFree.get(board) ?? 0, e));
+    boardFree.set(board, Math.max(boardFree.get(board) ?? 0, e + changeover)); // calling, chalking, bull-up
+    if (!varOf.has(j.id)) varOf.set(j.id, (est(j.p1, j.p2, j.bestOf).sd * 1000) ** 2);
+    boardVar.set(board, (boardVar.get(board) ?? 0) + varOf.get(j.id)!);
     for (const p of [j.p1, j.p2]) if (p) { playerFree.set(p, e + rest); lastEnd.set(p, e); }
     items.push({ id: j.id, label: j.label, stage: j.stage, round: j.round, p1: j.p1, p2: j.p2, board, start: s, end: e, status, virtual: j.virtual, bestOf: j.bestOf });
   };
@@ -196,7 +239,7 @@ export function planNight(d: TournamentData, now = Date.now(), whatIf: PlanWhatI
   for (const j of jobs.filter((x) => x.fixed).sort((a, b) => a.fixed!.start - b.fixed!.start)) {
     const f = j.fixed!;
     const s = f.status === 'called' ? Math.max(boardFree.get(f.board) ?? t0, t0, ...[j.p1, j.p2].map((p) => (p ? arrive.get(p) ?? 0 : 0))) : f.start;
-    const e = f.status === 'called' ? s + dur(j.bestOf) : Math.max(f.end, t0 + MIN);
+    const e = f.status === 'called' ? s + dur(j.bestOf, j.p1, j.p2) : Math.max(f.end, t0 + MIN);
     place(j, f.board, s, e, f.status);
   }
   let pending = jobs.filter((x) => !x.fixed);
@@ -221,7 +264,7 @@ export function planNight(d: TournamentData, now = Date.now(), whatIf: PlanWhatI
   //  4. …except a match where someone would play again straight away is passed over for the next one in the
   //     schedule whose players have sat out at least one match – so each player's games are spread out.
   //     If every match would mean someone playing back-to-back, the best-rested one goes.
-  const groupDurs = jobs.filter((j) => j.stage === 'group').map((j) => dur(j.bestOf));
+  const groupDurs = jobs.filter((j) => j.stage === 'group').map((j) => dur(j.bestOf, j.p1, j.p2));
   const spacing = Math.max(rest, groupDurs.length ? groupDurs.reduce((a, b) => a + b, 0) / groupDurs.length : 0);
   const restedFor = (j: Job, at: number) => Math.min(...[j.p1, j.p2].map((p) => (p && lastEnd.has(p) ? at - lastEnd.get(p)! : Infinity)));
   const priority = (a: Job, b: Job) => stageRank(a) - stageRank(b) || leaveRank(a) - leaveRank(b) || a.ri - b.ri || a.order - b.order;
@@ -241,7 +284,7 @@ export function planNight(d: TournamentData, now = Date.now(), whatIf: PlanWhatI
     const now_ = ready_.filter((x) => x.r === rmin).sort((a, b) => priority(a.j, b.j));
     const best = now_.find((x) => restedFor(x.j, rmin) >= spacing)
       ?? [...now_].sort((a, b) => restedFor(b.j, rmin) - restedFor(a.j, rmin) || priority(a.j, b.j))[0];
-    place(best.j, board, best.r, best.r + dur(best.j.bestOf), 'planned');
+    place(best.j, board, best.r, best.r + dur(best.j.bestOf, best.j.p1, best.j.p2), 'planned');
     pending = pending.filter((x) => x !== best!.j);
   }
   function stageRank(j: Job) { return j.stage === 'group' ? 0 : j.stage === 'ko' ? 1 : 2; }
@@ -263,16 +306,27 @@ export function planNight(d: TournamentData, now = Date.now(), whatIf: PlanWhatI
   }
   if (!cfg.boards?.length) warnings.push({ level: 'info', text: 'No boards set up – planned as if you have one board. Set your boards in Admin → Board caller.' });
   if (jobs.length > items.length) warnings.push({ level: 'info', text: `${jobs.length - items.length} match(es) couldn't be planned.` });
-  return { items, start: t0, finish, groupsEnd, legMins: lm.mins, learned: lm.learned, boards, warnings, overBy };
+  // likely range: the spread of the board that finishes last
+  const lastBoard = items.length ? items.reduce((a, b) => (b.end > a.end ? b : a)).board : boards[0];
+  const spread = 1.28 * Math.sqrt(boardVar.get(lastBoard) ?? 0);
+  // tonight's accuracy: predicted vs actual length of finished matches
+  const doneTonight = d.matches.filter((m) => m.status === 'complete' && (m.result_type ?? 'played') === 'played' && m.started_at && m.completed_at && m.player1_id && m.player2_id);
+  const errs = doneTonight.map((m) => ({ m, secs: (Date.parse(m.completed_at!) - Date.parse(m.started_at!)) / 1000 }))
+    .filter((x) => x.secs > 60 && x.secs < 3 * 3600) // same as what the model learns from (no test taps, no forgotten matches)
+    .map(({ m, secs }) => Math.abs(secs - est(m.player1_id, m.player2_id, m.best_of).mean) / 60);
+  const accuracy = errs.length ? { mae: Math.round((errs.reduce((a, b) => a + b, 0) / errs.length) * 10) / 10, n: errs.length } : null;
+  const legAvg = est(null, null, 1).mean / 60;
+  return { items, start: t0, finish, groupsEnd, legMins: Math.round(legAvg * 10) / 10, learned: lm.learned || M.learnedFrom.matches > 0, boards, warnings, overBy, finishRange: [finish - spread, finish + spread], model: M, accuracy };
 }
 
 /** "What if" options when the night runs over: each with its planned finish. */
-export function suggestions(d: TournamentData, now = Date.now()) {
+export function suggestions(d: TournamentData, now = Date.now(), model?: Model) {
   const cfg = d.tournament.config;
-  const base = planNight(d, now);
+  const M = model ?? modelFor(d, [], now);
+  const base = planNight(d, now, {}, M);
   const out: { id: string; text: string; finish: number; saves: number; whatIf: PlanWhatIf }[] = [];
   const add = (id: string, text: string, whatIf: PlanWhatIf) => {
-    const p = planNight(d, now, whatIf);
+    const p = planNight(d, now, whatIf, M);
     const saves = Math.round((base.finish - p.finish) / MIN);
     if (saves >= 5) out.push({ id, text, finish: p.finish, saves, whatIf });
   };

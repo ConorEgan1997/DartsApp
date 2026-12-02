@@ -2,7 +2,7 @@
 import { it } from 'vitest';
 import { computeStats, stateFor } from '../src/lib/stats';
 import { buildGroupFixtures, defaultConfig, groupTable } from '../src/lib/tournament';
-import { planNight } from '../src/lib/schedule';
+import { modelFor, planNight, suggestions } from '../src/lib/schedule';
 import { buildAlerts, buildQueue, playerRows } from '../src/lib/control';
 import type { TournamentData, Visit } from '../src/lib/types';
 
@@ -44,6 +44,10 @@ it('hot paths', () => {
   time('computeStats (all players)', () => computeStats(d.matches.map((match) => ({ match, tournament: d.tournament })), d.legs, d.visits));
   time('groupTable x8 (avg tie-break on)', () => d.groups.forEach((g) => groupTable(g.id, d, d.tournament.config)));
   time('groupTable x8 (no avg)', () => d.groups.forEach((g) => groupTable(g.id, d, { ...d.tournament.config, tieBreakers: ['legDiff'] })));
-  time('planNight', () => planNight(d));
+  time('planNight (builds model from tonight)', () => planNight(d));
+  const m = modelFor(d);
+  time('modelFor (48 finished matches)', () => modelFor(d));
+  time('planNight with model', () => planNight(d, Date.now(), {}, m));
+  time('suggestions (4 what-ifs)', () => suggestions(d, Date.now(), m), 5);
   time('command centre lists (queue/players/alerts)', () => { buildQueue(d); playerRows(d); buildAlerts(d); });
 });

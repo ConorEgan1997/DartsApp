@@ -4,6 +4,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { LegRow, Match, Player, Role, Tournament, TournamentConfig, TournamentData, Visit } from './types';
 import type { Results } from './ratings';
+import type { MatchSummary } from './predict';
 import { generateCode, uid } from './tournament';
 import { SUPABASE_KEY, SUPABASE_URL } from '../config';
 
@@ -31,6 +32,10 @@ export interface Backend {
   career(playerId: string): Promise<Career>;
   /** Finished results from every tournament (ratings, Order of Merit). */
   results(): Promise<Results>;
+  /** Replace the planner summaries of these matches (rows for finished matches only). */
+  saveMatchStats(matchIds: string[], rows: MatchSummary[]): Promise<void>;
+  /** Planner summaries for these players, newest first. */
+  matchStats(playerIds: string[]): Promise<MatchSummary[]>;
   insert(table: Table, rows: Row[]): Promise<void>;
   update(table: Table, match: Row, patch: Row): Promise<void>;
   /** tid: the tournament, so other devices following it hear about the delete */
@@ -134,6 +139,23 @@ class SupabaseBackend implements Backend {
     const r = await this.sb.rpc('results_feed');
     if (r.error && /results_feed|could not find the function/i.test(r.error.message)) throw new Error('Rankings need one more setup step: run setup part 5 (004_results_feed.sql) in Supabase.');
     return this.ok(r) as Results;
+  }
+  private noStats = false;
+  async saveMatchStats(matchIds: string[], rows: MatchSummary[]) {
+    if (this.noStats || !matchIds.length) return;
+    const r = await this.sb.rpc('save_match_stats', { p_matches: matchIds, p_rows: rows });
+    if (r.error && /save_match_stats|could not find the function/i.test(r.error.message ?? '')) { this.noStats = true; return; } // part 9 not run yet
+    this.ok(r);
+  }
+  async matchStats(playerIds: string[]) {
+    if (!playerIds.length) return [];
+    const out: MatchSummary[] = [];
+    for (let i = 0; i < playerIds.length; i += 60) {
+      const r = await this.sb.from('match_stats').select('*').in('player_id', playerIds.slice(i, i + 60)).order('completed_at', { ascending: false }).limit(5000);
+      if (r.error) { if (/match_stats/.test(r.error.message ?? '')) return []; this.ok(r); }
+      out.push(...((r.data ?? []) as MatchSummary[]));
+    }
+    return out;
   }
   async insert(table: Table, rows: Row[]) { if (rows.length) this.ok(await this.sb.from(table).insert(rows)); }
   async update(table: Table, match: Row, patch: Row) { this.ok(await this.sb.from(table).update(patch).match(match)); }
@@ -264,6 +286,17 @@ class LocalBackend implements Backend {
       }) as any,
       players: db.players.map((p) => ({ id: p.id, name: p.name })),
     };
+  }
+  private statsKey = 'oche-local-stats';
+  private readStats(): MatchSummary[] { try { return JSON.parse(localStorage.getItem(this.statsKey) || '[]'); } catch { return []; } }
+  async saveMatchStats(matchIds: string[], rows: MatchSummary[]) {
+    this.net();
+    const ids = new Set(matchIds);
+    localStorage.setItem(this.statsKey, JSON.stringify([...this.readStats().filter((r) => !ids.has(r.match_id)), ...rows.filter((r) => ids.has(r.match_id))]));
+  }
+  async matchStats(playerIds: string[]) {
+    const ids = new Set(playerIds);
+    return this.readStats().filter((r) => ids.has(r.player_id)).sort((a, b) => b.completed_at.localeCompare(a.completed_at));
   }
   async insert(table: Table, rows: Row[]) {
     this.net();

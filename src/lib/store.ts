@@ -7,6 +7,7 @@ import { evalVisit, type MatchState } from './scoring';
 import { stateFor } from './stats';
 import { backOfQueue, blankMatch, buildGroupFixtures, buildKnockout, callMatches, chooseMarker, finalMatch, groupName, progressBracket, resultPatch, shuffleGroupFixtures, uid } from './tournament';
 import { awayPlayers, leaveTimes, type PlayerTimes, type ScheduleConfig } from './schedule';
+import { summarise, type MatchSummary } from './predict';
 import { notPlayed, type Dart, type Match, type Player, type TournamentConfig, type TournamentData, type Visit } from './types';
 
 type Listener = () => void;
@@ -77,6 +78,7 @@ export class TournamentStore {
     if (op.kind === 'update') return backend.update(op.table as Table, op.key, op.patch);
     if (op.kind === 'remove') return backend.remove(op.table as Table, op.key, this.id);
     if (op.kind === 'release') return backend.releaseMatch(op.matchId);
+    if (op.kind === 'stats') return backend.saveMatchStats(op.matchIds, op.rows);
     if (op.kind === 'call') {
       const r = await backend.callMatch(op.matchId, op.board, op.marker, !!op.force);
       if (r !== 'ok') this.callClash(op.board, !!op.force);
@@ -167,6 +169,7 @@ export class TournamentStore {
   private applyOp(op: Op) {
     if (!this.data) return;
     if (op.kind === 'release') { const m = this.match(op.matchId); if (m) this.apply('matches', 'UPDATE', { ...m, marker_id: null, marker_name: null, marker_seen_at: null }); return; }
+    if (op.kind === 'stats') return;
     if (op.kind === 'call') { const m = this.match(op.matchId); if (m && m.status === 'pending') this.apply('matches', 'UPDATE', { ...m, board: op.board, marker_player_id: op.marker, called_at: new Date().toISOString() }); return; }
     const table = op.table as Table;
     if (op.kind === 'insert') { op.rows.forEach((r) => this.apply(table, 'INSERT', r)); return; }
@@ -397,6 +400,7 @@ export class TournamentStore {
     const board = m.board;
     this.updateMatch(matchId, resultPatch(m, kind, winner));
     if (m.marker_id) this.releaseMatch(matchId);
+    this.syncStats(matchId);
     if (m.stage !== 'group') { this.progress(); this.syncTournamentWinner(); }
     if (this.cfg.autoCall && board) this.callBoards([board]);
   }
@@ -406,6 +410,7 @@ export class TournamentStore {
     const m = this.match(matchId)!;
     if (!m.bull_up_winner_id && !m.bull_up_skipped) this.updateMatch(matchId, { status: 'pending', winner_id: null, p1_legs: 0, p2_legs: 0, completed_at: null });
     else this.syncMatch(matchId);
+    this.syncStats(matchId);
     if (m.stage !== 'group') { this.progress(); this.syncTournamentWinner(); }
   }
 
@@ -556,6 +561,7 @@ export class TournamentStore {
     const m = this.match(matchId)!;
     this.updateMatch(matchId, { status: 'pending', bull_up_winner_id: null, bull_up_skipped: false, winner_id: null, p1_legs: 0, p2_legs: 0, started_at: null, completed_at: null, ...(notPlayed(m) ? { result_type: 'played' as const } : {}) });
     this.releaseMatch(matchId); // frees the marker so the match can start again cleanly
+    this.syncStats(matchId);
     this.progress();
     this.syncTournamentWinner();
   }
@@ -573,9 +579,65 @@ export class TournamentStore {
     const changed = (Object.keys(patch) as (keyof Match)[]).some((k) => (patch as any)[k] !== (m as any)[k]);
     const justFinished = patch.status === 'complete' && m.status !== 'complete';
     if (changed) this.updateMatch(matchId, patch);
+    this.syncStats(matchId);
     if (m.stage !== 'group') { this.progress(); this.syncTournamentWinner(); }
     // board caller: this device just freed a board, so it calls the next match there
     if (justFinished && this.cfg.autoCall && m.board) this.callBoards([m.board]);
+  }
+
+  /** Keep the planner's summary of this match in step with its result (sent only when it changes). */
+  private statsSig = new Map<string, string>();
+  syncStats(matchId: string) {
+    const m = this.match(matchId);
+    if (!m) return;
+    const rows = summarise(m, this.state(m), this.cfg, this.data!.matches);
+    const sig = JSON.stringify(rows);
+    const prev = this.statsSig.get(matchId);
+    if (prev === sig || (prev === undefined && !rows.length && m.status !== 'complete' && !m.completed_at)) return;
+    this.statsSig.set(matchId, sig);
+    this.queueOp({ kind: 'stats', matchIds: [matchId], rows });
+    this.modelData = null; // learn from it next time the plan is worked out
+  }
+
+  // ------------------------------------------------------------ prediction data (match summaries)
+  modelData: { rows: MatchSummary[]; at: number } | null = null;
+  private modelP: Promise<MatchSummary[]> | null = null;
+  /** Summaries for this tournament's players (all their tournaments), cached for 10 minutes. */
+  loadModelData(force = false): Promise<MatchSummary[]> {
+    if (!force && this.modelData && Date.now() - this.modelData.at < 600_000) return Promise.resolve(this.modelData.rows);
+    return (this.modelP ??= backend.matchStats(this.data!.entrants.map((e) => e.player_id))
+      .then((rows) => { this.modelData = { rows, at: Date.now() }; this.emit(); return rows; })
+      .catch(() => this.modelData?.rows ?? [])
+      .finally(() => { this.modelP = null; }));
+  }
+  /** Rebuild summaries from every past match of these players (admin, occasionally). */
+  async rebuildModelData(onProgress?: (done: number, total: number) => void) {
+    const ids = this.data!.entrants.map((e) => e.player_id);
+    const seen = new Set<string>();
+    let saved = 0;
+    for (let i = 0; i < ids.length; i++) {
+      onProgress?.(i, ids.length);
+      const c = await backend.career(ids[i]);
+      const tById = new Map(c.tournaments.map((t) => [t.id, t]));
+      const batch: { ids: string[]; rows: MatchSummary[] } = { ids: [], rows: [] };
+      for (const m of c.matches) {
+        if (seen.has(m.id) || m.status !== 'complete' || !m.player1_id || !m.player2_id) continue;
+        seen.add(m.id);
+        const t = m.tournament_id === this.id ? this.t : tById.get(m.tournament_id);
+        if (!t) continue;
+        const vs = c.visits.filter((v) => v.match_id === m.id);
+        const st = stateFor(m, t, c.legs, vs);
+        batch.ids.push(m.id); batch.rows.push(...summarise(m, st, t.config, c.matches.filter((x) => x.tournament_id === m.tournament_id)));
+      }
+      for (let j = 0; j < batch.ids.length; j += 50) {
+        const part = new Set(batch.ids.slice(j, j + 50));
+        await backend.saveMatchStats([...part], batch.rows.filter((r) => part.has(r.match_id)));
+      }
+      saved += batch.ids.length;
+    }
+    onProgress?.(ids.length, ids.length);
+    await this.loadModelData(true);
+    return saved;
   }
 
   progress() {

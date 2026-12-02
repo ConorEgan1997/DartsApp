@@ -3,9 +3,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { TournamentStore } from '../lib/store';
-import { DEFAULT_LEG_MINS, DEFAULT_REST_MINS, planNight, suggestions, type Plan, type PlanItem } from '../lib/schedule';
+import { DEFAULT_LEG_MINS, DEFAULT_REST_MINS, modelFor, planNight, suggestions, type Plan, type PlanItem } from '../lib/schedule';
 import { roundLabel } from '../lib/tournament';
-import { Button, Card, Field, Input, Pill, SectionTitle, cx, toastOk, useConfirm } from '../components/ui';
+import { Button, Card, Field, Input, Pill, SectionTitle, cx, toastErr, toastOk, useConfirm } from '../components/ui';
 
 const hhmm = (t: number) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 
@@ -14,9 +14,13 @@ export default function NightPlan({ s }: { s: TournamentStore }) {
   const sc = s.cfg.schedule ?? {};
   const [now, setNow] = useState(Date.now());
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30_000); return () => clearInterval(t); }, []);
-  // the plan depends on matches, players and settings – not on each dart
-  const plan = useMemo(() => planNight(d, now), [d.matches, d.entrants, d.groups, d.tournament.config, now]);
-  const tips = useMemo(() => (plan.overBy ? suggestions(d, now) : []), [plan]);
+  // players' history (match summaries) – loaded once, refreshed every 10 minutes
+  useEffect(() => { s.loadModelData(); }, []);
+  const history = s.modelData?.rows;
+  // the model and plan depend on results, players, settings and history – not on each dart
+  const model = useMemo(() => modelFor(d, history ?? [], now), [d.matches, d.tournament.config, history, Math.floor(now / 300_000)]);
+  const plan = useMemo(() => planNight(d, now, {}, model), [d.matches, d.entrants, d.groups, d.tournament.config, model, now]);
+  const tips = useMemo(() => (plan.overBy ? suggestions(d, now, model) : []), [plan]);
   const started = d.tournament.status !== 'setup';
   const finished = d.tournament.status === 'complete';
 
@@ -27,7 +31,7 @@ export default function NightPlan({ s }: { s: TournamentStore }) {
       <Card className="grid grid-cols-2 gap-3 p-4 sm:grid-cols-4">
         <Field label="Start"><Input type="time" aria-label="Start time" value={sc.start ?? ''} onChange={(e) => s.setSchedule({ start: e.target.value || undefined })} /></Field>
         <Field label="Finish by"><Input type="time" aria-label="Finish by" value={sc.finishBy ?? ''} onChange={(e) => s.setSchedule({ finishBy: e.target.value || undefined })} /></Field>
-        <Field label="Minutes per leg" hint={plan.learned ? `Using ${plan.legMins} – learned from tonight's matches` : undefined}>
+        <Field label="Minutes per leg (until there's data)" hint={plan.learned ? `Learning from real matches now (~${plan.legMins} min an average leg)` : undefined}>
           <Input type="number" min={1} max={20} step={0.5} value={sc.legMins ?? DEFAULT_LEG_MINS} onChange={(e) => s.setSchedule({ legMins: Math.max(1, Number(e.target.value) || DEFAULT_LEG_MINS) })} />
         </Field>
         <Field label="Rest between matches (min)">
@@ -36,6 +40,7 @@ export default function NightPlan({ s }: { s: TournamentStore }) {
       </Card>
 
       <Summary s={s} plan={plan} tips={tips} finished={finished} />
+      <HowItWorks s={s} plan={plan} />
       <Players s={s} plan={plan} />
       <Timeline s={s} plan={plan} started={started} />
     </div>
@@ -61,12 +66,14 @@ function Summary({ s, plan, tips, finished }: { s: TournamentStore; plan: Plan; 
         <div>
           <div className="text-xs uppercase tracking-widest text-white/45">Planned finish</div>
           <div className={cx('font-display text-5xl font-extrabold leading-none tabular', plan.overBy ? 'text-flight-400' : 'text-oche-400')} data-testid="plan-finish">{hhmm(plan.finish)}</div>
+          {plan.finishRange[1] - plan.finishRange[0] >= 120_000 && <div className="mt-1 text-xs text-white/50" data-testid="plan-range">likely {hhmm(plan.finishRange[0])}–{hhmm(plan.finishRange[1])}</div>}
         </div>
         <div className="space-y-0.5 text-sm text-white/60">
           {sc.finishBy && <div>{plan.overBy ? <b className="text-flight-400">{plan.overBy} min over</b> : <b className="text-oche-400">On time</b>} (finish by {sc.finishBy})</div>}
           {plan.start > Date.now() + 60_000 && <div>Plan starts at <b className="text-white/80">{hhmm(plan.start)}</b>{plan.start - Date.now() > 12 * 3600_000 ? ' tomorrow' : ''}</div>}
           {plan.groupsEnd && <div>Groups done ~{hhmm(plan.groupsEnd)}{ko.length ? ` · knockout ${ko.length} match${ko.length > 1 ? 'es' : ''}` : ''}</div>}
-          <div>{plan.boards.length} board{plan.boards.length > 1 ? 's' : ''} · {plan.legMins} min a leg{plan.learned ? ' (learned)' : ''}</div>
+          <div>{plan.boards.length} board{plan.boards.length > 1 ? 's' : ''} · ~{plan.legMins} min an average leg{plan.learned ? ' (learned)' : ''}</div>
+          {plan.accuracy && <div>Tonight's predictions: <b className="text-white/80">±{plan.accuracy.mae} min</b> a match ({plan.accuracy.n} played)</div>}
         </div>
       </div>
       {plan.warnings.length > 0 && (
@@ -172,5 +179,48 @@ function Timeline({ s, plan, started }: { s: TournamentStore; plan: Plan; starte
         )}
       <p className="text-xs text-white/40">Times are estimates: legs × minutes per leg (Bo3 ≈ 2.7 legs), plus rest between a player's matches. Knockout players show once the groups are done.</p>
     </>
+  );
+}
+
+/** What the predictions are based on, the learning settings, and rebuilding history. */
+function HowItWorks({ s, plan }: { s: TournamentStore; plan: Plan }) {
+  const confirm = useConfirm();
+  const sc = s.cfg.schedule ?? {};
+  const m = plan.model;
+  const [busy, setBusy] = useState<string | null>(null);
+  const withHistory = [...s.data!.entrants].filter((e) => (m.profiles.get(e.player_id)?.legs ?? 0) >= (sc.shrinkLegs ?? 10)).length;
+  const rebuild = async () => {
+    if (!(await confirm({ title: 'Rebuild player data?', body: `Reads every past match of the ${s.data!.entrants.length} players in this tournament to rebuild what the planner knows about them. It downloads a lot more than normal, so do it occasionally (e.g. once before a season) – finished matches update it automatically.`, confirm: 'Rebuild' }))) return;
+    try {
+      const n = await s.rebuildModelData((done, total) => setBusy(`${done}/${total} players`));
+      toastOk(`Learned from ${n} past matches`);
+    } catch (e: any) { toastErr(e.message); }
+    setBusy(null);
+  };
+  const num = (k: 'formHalfLife' | 'shrinkLegs' | 'minH2HLegs' | 'months', label: string, def: number, hint: string) => (
+    <Field label={label} hint={hint}>
+      <Input type="number" min={0} max={1000} value={sc[k] ?? def} onChange={(e) => s.setSchedule({ [k]: Math.max(0, Number(e.target.value) || 0) })} />
+    </Field>
+  );
+  return (
+    <details className="rounded-2xl border border-white/10 bg-board-900 p-4 text-sm">
+      <summary className="cursor-pointer text-white/70">How the times are worked out</summary>
+      <div className="mt-3 space-y-2 text-white/60">
+        <p>Each match is estimated from the two players: who is likely to win each leg (averages, checkout %, head-to-head once they've met over {sc.minH2HLegs ?? 10}+ legs), how many legs that means for the match length, how many darts the winner usually needs against how long the loser usually lasts, and how quickly visits are thrown. Recent legs count more. Players with little history lean on the field average. Only real matches count: played, 501 double out, no handicap.</p>
+        <ul className="space-y-0.5">
+          <li>Learning from <b className="text-white/80">{m.learnedFrom.matches}</b> matches ({m.learnedFrom.legs} legs won) · {withHistory}/{s.data!.entrants.length} players here have their own history{m.learnedFrom.tonight ? ` · ${m.learnedFrom.tonight} from tonight` : ''}</li>
+          <li>Pace {Math.round(m.field.pace)} s a visit · changeover {Math.round(m.field.changeover / 6) / 10} min between matches · leg-win scale {m.scale}{m.factor !== 1 ? ` · self-correction ×${m.factor.toFixed(2)}` : ''}</li>
+          <li>Field: average {m.field.avg.toFixed(1)} · {m.field.winDarts.toFixed(1)} darts to win a leg · checkout {(m.field.coPct * 100).toFixed(0)}%</li>
+        </ul>
+        <div className="grid grid-cols-2 gap-3 pt-2 sm:grid-cols-4">
+          {num('formHalfLife', 'Form: legs until half weight', 50, 'Lower = recent form matters more')}
+          {num('shrinkLegs', 'Legs before own numbers lead', 10, 'Below this, mostly field average')}
+          {num('minH2HLegs', 'Head-to-head after legs', 10, 'Legs two players have met over')}
+          {num('months', 'Only last N months', 0, '0 = all history')}
+        </div>
+        <Button className="mt-2 w-full sm:w-auto" disabled={!!busy} onClick={rebuild}>{busy ? `Rebuilding… ${busy}` : 'Rebuild player data from past matches'}</Button>
+        <p className="text-xs text-white/40">Finished matches are added automatically, so this is only needed once for older tournaments (or after setup part 9).</p>
+      </div>
+    </details>
   );
 }

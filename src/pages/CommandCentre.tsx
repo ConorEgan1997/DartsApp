@@ -15,7 +15,7 @@ import { Button, Card, Modal, Pill, Segmented, Select, Spinner, cx, toastOk, use
 import { MatchEditor } from './MatchesPage';
 import { InviteSheet } from './TournamentLayout';
 import { QR } from '../components/QR';
-import { planNight } from '../lib/schedule';
+import { modelFor, planNight } from '../lib/schedule';
 import { boardLink } from '../lib/kiosk';
 
 /** True on phone-width screens (only one layout is rendered, never both). */
@@ -64,7 +64,8 @@ function Centre({ s }: { s: TournamentStore }) {
   const rows = useMemo(() => playerRows(d), [s.version]);
   const alerts = useMemo(() => buildAlerts(d, now, { offline: s.outbox.offline, waiting: s.outbox.size }), [s.version, now]);
   const prog = progress(d);
-  const planFinish = useMemo(() => (d.tournament.status === 'complete' ? null : new Date(planNight(d, now).finish).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })), [d.matches, d.tournament.config, d.entrants, Math.floor(now / 60_000)]);
+  useEffect(() => { s.loadModelData(); }, []);
+  const planFinish = useMemo(() => (d.tournament.status === 'complete' ? null : new Date(planNight(d, now, {}, modelFor(d, s.modelData?.rows ?? [], now)).finish).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })), [d.matches, d.tournament.config, d.entrants, s.modelData, Math.floor(now / 60_000)]);
   const boards = boardStatus(s);
   const freeBoards = boards.filter((b) => !b.live && !b.called).map((b) => b.board);
 
