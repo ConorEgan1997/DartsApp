@@ -22,6 +22,7 @@ export function boardStatus(s: TournamentStore) {
 
 export function BoardsPanel({ s }: { s: TournamentStore }) {
   const rows = boardStatus(s);
+  const { isAdmin } = useRole(s.id);
   const [editing, setEditing] = useState<string | null>(null);
   if (!rows.length) return null;
   return (
@@ -48,6 +49,7 @@ export function BoardsPanel({ s }: { s: TournamentStore }) {
                 ) : <div className="flex-1 text-sm text-white/40">{s.cfg.boardsOut?.includes(board) ? 'Out of use' : 'Free'}</div>}
                 <div className="flex flex-col items-end gap-1">
                   {live ? <Pill tone="green">Live</Pill> : called ? <Pill tone="amber">Called</Pill> : null}
+                  {called && isAdmin && <button onClick={() => { s.uncall(called.id); toastOk(`Board ${board} uncalled`); }} className="rounded-md bg-board-700 px-2 py-0.5 text-[11px] text-white/70 hover:text-white">Uncall</button>}
                   <button onClick={() => setEditing(board)} className="rounded-md bg-board-700 px-2 py-0.5 text-[11px] text-white/70 hover:text-white">Change</button>
                 </div>
               </div>
@@ -104,6 +106,12 @@ export function BoardCallSheet({ s, board, onDone }: { s: TournamentStore; board
           <div className="text-white/50">Being marked on {live.marker_name ? `${live.marker_name}'s phone` : 'a phone'}.</div>
         </div>
       ) : (
+        <>
+        {called && (
+          <Button className="w-full" onClick={() => { s.uncall(called.id); toastOk(`Board ${board} uncalled – ${s.name(called.player1_id)} v ${s.name(called.player2_id)} back in the queue`); onDone(); }}>
+            Uncall {s.name(called.player1_id)} v {s.name(called.player2_id)}
+          </Button>
+        )}
         <label className="block">
           <span className="text-xs uppercase tracking-wide text-white/50">Match on this board</span>
           <Select className="mt-1 w-full" value={matchId} onChange={(e) => setMatchId(e.target.value)}>
@@ -111,6 +119,7 @@ export function BoardCallSheet({ s, board, onDone }: { s: TournamentStore; board
             {options.map((m) => <option key={m.id} value={m.id}>#{m.order_no} {s.name(m.player1_id)} v {s.name(m.player2_id)} · {stageOf(s, m)}</option>)}
           </Select>
         </label>
+        </>
       )}
       {(live || chosen) && (
         <label className="block">

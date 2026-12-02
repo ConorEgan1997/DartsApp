@@ -223,6 +223,10 @@ function BoardTile({ s, board, live, called, queue, now, onEdit }: { s: Tourname
         <span className="text-[10px] uppercase tracking-widest text-white/40">{board ? 'Board' : 'No board'}</span>
         <span className="flex-1" />
         {live ? <Pill tone="green">Live {ago(live.started_at, now)}</Pill> : called ? <Pill tone="amber">Called{called.called_at ? ` ${ago(called.called_at, now)}` : ''}</Pill> : out ? <Pill tone="red">Out of use</Pill> : <Pill>Free</Pill>}
+        {called && (
+          <button onClick={() => { s.uncall(called.id); toastOk(`Board ${board} uncalled`); }}
+            className="rounded-md bg-board-700 px-2 py-0.5 text-[11px] text-white/70 hover:text-white">Uncall</button>
+        )}
         {board && !live && (
           <button onClick={() => { s.setBoardOut(board, !out); toastOk(out ? `Board ${board} back in use` : `Board ${board} out of use – the caller will skip it`); }}
             className="rounded-md bg-board-700 px-2 py-0.5 text-[11px] text-white/70 hover:text-white">{out ? 'Back in use' : 'Out of use'}</button>

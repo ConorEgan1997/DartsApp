@@ -305,6 +305,15 @@ export class TournamentStore {
     return patches.length;
   }
 
+  /** Take a called (not started) match off its board. It keeps its place in the queue. */
+  uncall(matchId: string) {
+    const m = this.match(matchId);
+    if (!m || m.status !== 'pending' || !m.board || m.bull_up_winner_id || m.bull_up_skipped) return false;
+    this.updateMatch(matchId, { board: null, marker_player_id: null });
+    if (m.marker_id) this.releaseMatch(matchId); // a phone or board iPad may have picked it up
+    return true;
+  }
+
   /** A called match whose players haven't turned up: back of the queue, and the board gets the next match. */
   skipCall(matchId: string) {
     const m = this.match(matchId);
