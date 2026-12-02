@@ -111,7 +111,7 @@ export interface Plan {
 
 interface Job {
   id: string; label: string; stage: Match['stage']; round: string; ri: number; slot: number; order: number;
-  p1: string | null; p2: string | null; bestOf: number; deps: string[]; afterGroups: boolean;
+  p1: string | null; p2: string | null; bestOf: number; deps: string[]; afterGroups: boolean; group?: string | null;
   fixed?: { board: string; start: number; end: number; status: 'live' | 'called' }; virtual: boolean;
 }
 
@@ -173,7 +173,7 @@ export function planNight(d: TournamentData, now = Date.now(), whatIf: PlanWhatI
     if (!m.player1_id || !m.player2_id) continue;
     if (m.status === 'complete') { doneEnd.set(m.id, m.completed_at ? Date.parse(m.completed_at) : now); continue; }
     const bo = whatIf.groupBestOf && m.status === 'pending' ? whatIf.groupBestOf : m.best_of;
-    jobs.push({ id: m.id, label: `${name(m.player1_id)} v ${name(m.player2_id)}`, stage: 'group', round: 'G', ri: 0, slot: 0, order: m.order_no, p1: m.player1_id, p2: m.player2_id, bestOf: bo, deps: [], afterGroups: false, virtual: virtualGroups, fixed: fixedOf(m) });
+    jobs.push({ id: m.id, label: `${name(m.player1_id)} v ${name(m.player2_id)}`, stage: 'group', round: 'G', ri: 0, slot: 0, order: m.order_no, p1: m.player1_id, p2: m.player2_id, bestOf: bo, deps: [], afterGroups: false, group: m.group_id, virtual: virtualGroups, fixed: fixedOf(m) });
   }
   function fixedOf(m: Match): Job['fixed'] {
     // a match being scored somewhere other than one of the plan's boards still keeps its players busy
@@ -299,10 +299,16 @@ export function planNight(d: TournamentData, now = Date.now(), whatIf: PlanWhatI
   // the busier player decides; between equals, the busier pair
   const load = (j: Job) => { const a = j.p1 ? left.get(j.p1) ?? 0 : 0, b = j.p2 ? left.get(j.p2) ?? 0 : 0; return Math.max(a, b) * 100 + Math.min(a, b); };
   const restedFor = (j: Job, at: number) => Math.min(...[j.p1, j.p2].map((p) => (p && lastEnd.has(p) ? at - lastEnd.get(p)! : Infinity)));
-  const priority = (a: Job, b: Job) => stageRank(a) - stageRank(b) || leaveRank(a) - leaveRank(b) || (fast ? load(b) - load(a) : 0) || a.ri - b.ri || a.order - b.order;
+  // a group's turn comes at its earliest unplayed fixture; if that game can't go on (someone isn't here),
+  // the group's next playable game takes the turn instead of waiting for its own place in the list
+  let turn = new Map<string, number>();
+  const turnOf = (j: Job) => (j.group ? turn.get(j.group) ?? j.order : j.order);
+  const priority = (a: Job, b: Job) => stageRank(a) - stageRank(b) || leaveRank(a) - leaveRank(b) || (fast ? load(b) - load(a) : 0) || a.ri - b.ri || turnOf(a) - turnOf(b) || a.order - b.order;
   let guard = 0;
   while (pending.length && guard++ < 5000) {
     const [board, t] = [...boardFree.entries()].sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0], undefined, { numeric: true }))[0];
+    turn = new Map();
+    for (const j of pending) if (j.group) turn.set(j.group, Math.min(turn.get(j.group) ?? Infinity, j.order));
     let rmin = Infinity;
     const ready_: { j: Job; r: number }[] = [];
     for (const j of pending) { const r = ready(j, t); if (r !== null) { ready_.push({ j, r }); rmin = Math.min(rmin, r); } }

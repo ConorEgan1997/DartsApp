@@ -13,6 +13,12 @@ The version is shown at the bottom of the home page (`Oche v1.0.0 · build abc12
    working until it has been run.
 4. Version bump: `1.0.x` for fixes, `1.x.0` for small features, with an entry below.
 
+## 1.4.4 – 2 December 2026
+
+- **Fairer plan and board caller:** when a group's next game is waiting on someone who isn't here,
+  that group's next playable game takes its turn instead of waiting for its own place in the fixture
+  list (on 2 Dec: Dixie v Lawlor moved from 19:57 to 17:50 while Andy was due at 18:30).
+
 ## 1.4.3 – 2 December 2026
 
 - **Less database use by the planner:** this tournament's games are worked out on the device (never

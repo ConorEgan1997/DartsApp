@@ -315,6 +315,39 @@ describe('fidelity: undo, reset and reopen', () => {
   });
 });
 
+describe("a group whose next game is waiting on someone", () => {
+  // Conor's night, 2 Dec 2026: 1 board, 4 groups of 3, Andy (Group A) arrives last at 18:30.
+  // Group A's list was Dixie v Andy, Lawlor v Andy, Dixie v Lawlor – Dixie and Lawlor (here from 17:00)
+  // used to wait until 19:57 for the one game they could play.
+  function night2(): TournamentData {
+    const G = [['Dixie', 'Andy', 'Lawlor'], ['Bradley', 'Gary', 'Doyle'], ['Aaron', 'Jared', 'Oisin'], ['Ronan', 'Donal', 'Rian']];
+    const arrive: Record<string, string> = { Aaron: '16:00', Donal: '16:00', Ronan: '16:00', Andy: '18:30', Doyle: '18:00', Rian: '17:30', Bradley: '17:00', Dixie: '17:00', Gary: '17:00', Jared: '17:00', Lawlor: '17:00', Oisin: '17:00' };
+    const groups: Group[] = G.map((_, i) => ({ id: 'g' + i, tournament_id: 't', name: 'Group ' + 'ABCD'[i], position: i }));
+    const entrants = G.flatMap((g, gi) => g.map((p, pi) => ({ tournament_id: 't', player_id: p, seed: gi * 3 + pi, group_id: 'g' + gi, group_pos: pi })));
+    const config = { ...defaultConfig(), numGroups: 4, playersPerGroup: 3, qualifiersPerGroup: 1, boards: ['1'], schedule: { date: '2026-12-05', start: '16:45', legMins: 4, players: Object.fromEntries(Object.entries(arrive).map(([p, a]) => [p, { arrive: a }])) } };
+    const d: TournamentData = { tournament: { id: 't', name: 'T', code: 'X', status: 'groups', config, winner_id: null, created_at: '' }, players: Object.keys(arrive).map((id) => ({ id, name: id })), groups, entrants, matches: buildGroupFixtures('t', groups, entrants, 3), legs: [], visits: [] };
+    const seq = ['Ronan v Donal', 'Aaron v Jared', 'Bradley v Gary', 'Jared v Oisin', 'Rian v Ronan', 'Gary v Doyle', 'Dixie v Andy', 'Bradley v Doyle', 'Lawlor v Andy', 'Rian v Donal', 'Oisin v Aaron', 'Dixie v Lawlor'];
+    for (const m of d.matches) m.order_no = seq.findIndex((x) => x.split(' v ').sort().join() === [m.player1_id, m.player2_id].sort().join()) + 1;
+    return d;
+  }
+  it('the group’s playable game takes its turn instead of waiting for its place in the list', () => {
+    const d = night2();
+    const p = planNight(d, new Date(2026, 11, 2, 19, 17).getTime());
+    const dl = p.items.find((i) => [i.p1, i.p2].sort().join() === 'Dixie,Lawlor')!;
+    expect(dl.start).toBeLessThan(new Date(2026, 11, 5, 18, 30).getTime()); // before Andy even arrives
+    const groupGames = p.items.filter((i) => i.stage === 'group');
+    expect(groupGames[groupGames.length - 1].id).not.toBe(dl.id);
+  });
+  it('the board caller does the same', () => {
+    const d = night2();
+    // everyone's here except Andy; Group A's turn comes first
+    for (const m of d.matches) m.order_no = m.player1_id === 'Andy' || m.player2_id === 'Andy' ? 1 : m.order_no + 10;
+    const call = callMatches(d.matches, ['1'], undefined, { away: new Set(['Andy']) })[0];
+    const m = d.matches.find((x) => x.id === call.id)!;
+    expect([m.player1_id, m.player2_id].sort().join()).toBe('Dixie,Lawlor');
+  });
+});
+
 describe('gone home', () => {
   it('their matches leave the plan with a warning, and the caller never calls them', () => {
     const d = night({ schedule: { start: '19:00', legMins: 4, players: { A: { gone: true, leave: '19:00' } } } }, true);

@@ -448,8 +448,12 @@ export function callMatches(matches: Match[], boards: string[], onlyBoards?: str
     const left = new Map<string, number>();
     if (opts.fast) for (const m of work) if (m.status === 'pending' && m.player1_id && m.player2_id) for (const p of [m.player1_id, m.player2_id]) left.set(p, (left.get(p) ?? 0) + 1);
     const load = (m: Match) => { const a = left.get(m.player1_id!) ?? 0, b = left.get(m.player2_id!) ?? 0; return Math.max(a, b) * 100 + Math.min(a, b); };
+    // a group's turn is its earliest unplayed, uncalled fixture; a playable game of that group takes the turn
+    const turn = new Map<string, number>();
+    for (const m of work) if (m.stage === 'group' && m.group_id && m.status === 'pending' && !m.board) turn.set(m.group_id, Math.min(turn.get(m.group_id) ?? Infinity, m.order_no));
+    const turnOf = (m: Match) => (m.stage === 'group' && m.group_id ? turn.get(m.group_id) ?? m.order_no : m.order_no);
     eligible.sort((a, b) => stageRank(a) - stageRank(b) || (leaving(a) === leaving(b) ? 0 : leaving(a) < leaving(b) ? -1 : 1)
-      || (opts.fast ? load(b) - load(a) : tired(a) - tired(b)) || koRound(a) - koRound(b) || a.order_no - b.order_no);
+      || (opts.fast ? load(b) - load(a) : tired(a) - tired(b)) || koRound(a) - koRound(b) || turnOf(a) - turnOf(b) || a.order_no - b.order_no);
     const pick = eligible[0];
     pick.board = board;
     pick.marker_player_id = chooseMarker(work, pick, board, opts.markerRule ?? 'loser', opts.players);
