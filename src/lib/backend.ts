@@ -320,7 +320,10 @@ class LocalBackend implements Backend {
     const db = this.read();
     const gone = db[table].filter((r) => this.matches(r, m));
     db[table] = db[table].filter((r) => !this.matches(r, m));
-    if (table === 'matches') { const ids = new Set(gone.map((g) => g.id)); db.visits = db.visits.filter((v) => !ids.has(v.match_id)); db.legs = db.legs.filter((l) => !ids.has(l.match_id)); }
+    if (table === 'matches') {
+      const ids = new Set(gone.map((g) => g.id)); db.visits = db.visits.filter((v) => !ids.has(v.match_id)); db.legs = db.legs.filter((l) => !ids.has(l.match_id));
+      localStorage.setItem(this.statsKey, JSON.stringify(this.readStats().filter((r) => !ids.has(r.match_id)))); // like the database's cascade
+    }
     this.write(db); gone.forEach((r) => this.emit(table, 'DELETE', r));
   }
   async deleteTournament(id: string) {
@@ -328,6 +331,7 @@ class LocalBackend implements Backend {
     for (const t of ['groups', 'tournament_players', 'matches', 'legs', 'visits'] as Table[]) db[t] = db[t].filter((r) => r.tournament_id !== id);
     db.tournaments = db.tournaments.filter((t) => t.id !== id);
     delete db.pins[id];
+    localStorage.setItem(this.statsKey, JSON.stringify(this.readStats().filter((r) => r.tournament_id !== id)));
     this.write(db);
   }
   subscribe(tid: string, cb: ChangeHandler, _onResync?: () => void) {

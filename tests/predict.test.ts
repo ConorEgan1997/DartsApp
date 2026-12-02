@@ -32,6 +32,9 @@ describe('match summaries', () => {
     const [a, b] = summarise(m, stateFor(m, T, [], visits), cfg, [prev, m]);
     expect(a).toMatchObject({ legs_won: 2, legs_lost: 0, darts_won: 18, darts: 18, co_hits: 2, co_att: 2, visits: 6, duration_s: 600, changeover_s: 180, valid: true });
     expect(b).toMatchObject({ legs_won: 0, legs_lost: 2, darts_lost: 15, conceded_darts: 18, visits: 5 });
+    // the same match tapped through in 40 seconds (testing) is stored but never learned from
+    const quick = summarise({ ...m, completed_at: '2026-12-02T20:00:40Z' }, stateFor(m, T, [], visits), cfg);
+    expect(quick.every((r) => !r.valid)).toBe(true);
   });
   it('only real matches teach the model: no handicaps, 301/701, straight out or walkovers', () => {
     const m: Match = { ...blankMatch({ tournament_id: 't', stage: 'group', round: 'G', best_of: 3, player1_id: 'A', player2_id: 'B' }), status: 'complete', winner_id: 'A' };

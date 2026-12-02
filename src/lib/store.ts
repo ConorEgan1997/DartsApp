@@ -400,7 +400,7 @@ export class TournamentStore {
     const board = m.board;
     this.updateMatch(matchId, resultPatch(m, kind, winner));
     if (m.marker_id) this.releaseMatch(matchId);
-    this.syncStats(matchId);
+    this.syncStats(matchId, true);
     if (m.stage !== 'group') { this.progress(); this.syncTournamentWinner(); }
     if (this.cfg.autoCall && board) this.callBoards([board]);
   }
@@ -410,7 +410,7 @@ export class TournamentStore {
     const m = this.match(matchId)!;
     if (!m.bull_up_winner_id && !m.bull_up_skipped) this.updateMatch(matchId, { status: 'pending', winner_id: null, p1_legs: 0, p2_legs: 0, completed_at: null });
     else this.syncMatch(matchId);
-    this.syncStats(matchId);
+    this.syncStats(matchId, true);
     if (m.stage !== 'group') { this.progress(); this.syncTournamentWinner(); }
   }
 
@@ -561,7 +561,7 @@ export class TournamentStore {
     const m = this.match(matchId)!;
     this.updateMatch(matchId, { status: 'pending', bull_up_winner_id: null, bull_up_skipped: false, winner_id: null, p1_legs: 0, p2_legs: 0, started_at: null, completed_at: null, ...(notPlayed(m) ? { result_type: 'played' as const } : {}) });
     this.releaseMatch(matchId); // frees the marker so the match can start again cleanly
-    this.syncStats(matchId);
+    this.syncStats(matchId, true);
     this.progress();
     this.syncTournamentWinner();
   }
@@ -579,7 +579,8 @@ export class TournamentStore {
     const changed = (Object.keys(patch) as (keyof Match)[]).some((k) => (patch as any)[k] !== (m as any)[k]);
     const justFinished = patch.status === 'complete' && m.status !== 'complete';
     if (changed) this.updateMatch(matchId, patch);
-    this.syncStats(matchId);
+    // a match that is (or was) finished: its summary must follow, even if this device never sent it before
+    this.syncStats(matchId, m.status === 'complete' || patch.status === 'complete');
     if (m.stage !== 'group') { this.progress(); this.syncTournamentWinner(); }
     // board caller: this device just freed a board, so it calls the next match there
     if (justFinished && this.cfg.autoCall && m.board) this.callBoards([m.board]);
@@ -587,13 +588,14 @@ export class TournamentStore {
 
   /** Keep the planner's summary of this match in step with its result (sent only when it changes). */
   private statsSig = new Map<string, string>();
-  syncStats(matchId: string) {
+  syncStats(matchId: string, force = false) {
     const m = this.match(matchId);
     if (!m) return;
     const rows = summarise(m, this.state(m), this.cfg, this.data!.matches);
     const sig = JSON.stringify(rows);
     const prev = this.statsSig.get(matchId);
-    if (prev === sig || (prev === undefined && !rows.length && m.status !== 'complete' && !m.completed_at)) return;
+    // skip only when nothing changed, or for a match that has never been finished (nothing to remove)
+    if (prev === sig || (!force && prev === undefined && !rows.length)) return;
     this.statsSig.set(matchId, sig);
     this.queueOp({ kind: 'stats', matchIds: [matchId], rows });
     this.modelData = null; // learn from it next time the plan is worked out

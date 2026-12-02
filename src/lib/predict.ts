@@ -45,8 +45,10 @@ export function isRealMatch(m: Match, cfg: TournamentConfig) {
 /** The two summary rows for a finished match (empty if it isn't finished). */
 export function summarise(m: Match, st: MatchState, cfg: TournamentConfig, sameBoard: Match[] = []): MatchSummary[] {
   if (!st.complete || !m.player1_id || !m.player2_id || m.status !== 'complete' || (m.result_type && m.result_type !== 'played')) return [];
-  const valid = isRealMatch(m, cfg);
   const dur = m.started_at && m.completed_at ? (Date.parse(m.completed_at) - Date.parse(m.started_at)) / 1000 : null;
+  // tapped-through test matches teach nothing: a real leg takes well over a minute to throw and mark
+  const legsPlayed = st.legs.filter((l) => l.winner).length;
+  const valid = isRealMatch(m, cfg) && dur !== null && dur >= 60 * legsPlayed;
   // the board was free from the previous match finishing until this one started
   const prev = m.board && m.started_at ? sameBoard.filter((x) => x.id !== m.id && x.board === m.board && x.completed_at && x.completed_at <= m.started_at!)
     .sort((a, b) => b.completed_at!.localeCompare(a.completed_at!))[0] : undefined;
