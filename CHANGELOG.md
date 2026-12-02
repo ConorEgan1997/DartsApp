@@ -1,0 +1,31 @@
+# Changelog
+
+The version is shown at the bottom of the home page (`Oche v1.0.0 · build abc1234`).
+`main` is the live v1.x line: small, tested changes only. Bigger changes are catalogued in
+[docs/ROADMAP_V2.md](docs/ROADMAP_V2.md).
+
+## How v1.x changes are made
+
+1. Small and self-contained: a fix, a setting, a screen tweak. Anything that changes how a night runs
+   or needs a big database change goes to the v2 roadmap instead.
+2. Unit tests (`npm test`) and the browser checks for the affected screens pass before it goes live.
+3. Database changes come as a new numbered setup file that is safe to run twice, and the app keeps
+   working until it has been run.
+4. Version bump: `1.0.x` for fixes, `1.x.0` for small features, with an entry below.
+
+## 1.0.0 – 2 December 2026
+
+First stable release.
+
+- **Tournaments:** groups → knockout (plus plate and third place), manual or seeded groups, shuffle
+  fixtures, tie-breaks including average, knockout draw seeded / ranked / random, handicaps.
+- **Scoring:** 501 (any start / out rule) by visit total or dart by dart, mandatory bull-up,
+  checkout prompts with only possible counts, edit and undo, one marker per match, works offline.
+- **Running a night:** board caller (collision-proof), markers, board iPads, command centre,
+  skip / uncall / out of use, walkovers and voids.
+- **Night plan:** start and finish times, late arrivals and early leavers, learning match-length
+  predictions with a likely finish range, suggestions to finish on time.
+- **Stats:** averages, first 9, checkouts, 180s, head-to-head, ratings, Order of Merit, summary cards,
+  TV mode.
+- **Operations:** keep-alive, usage warnings by email, encrypted twice-weekly backups.
+- **Setup files:** parts 1–10.

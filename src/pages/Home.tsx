@@ -82,6 +82,7 @@ export default function Home() {
           <Link to="/rankings" className="rounded-xl border border-white/10 bg-board-900 px-4 py-3 text-center text-sm hover:border-oche-500/40">🏆 Rankings</Link>
           <Link to="/players" className="rounded-xl border border-white/10 bg-board-900 px-4 py-3 text-center text-sm hover:border-oche-500/40">👤 Player profiles</Link>
         </div>
+        <p className="mt-8 text-center text-xs text-white/30" data-testid="version">Oche v{__APP_VERSION__} · build {__BUILD__}</p>
       </div>
     </div>
   );
