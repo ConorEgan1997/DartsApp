@@ -30,6 +30,8 @@ export interface ScheduleConfig {
 }
 
 export const DEFAULT_LEG_MINS = 4;
+/** board label for a live match that isn't on one of the plan's boards */
+export const OFF_BOARD = '–';
 export const DEFAULT_REST_MINS = 5;
 const MIN = 60_000;
 
@@ -170,7 +172,9 @@ export function planNight(d: TournamentData, now = Date.now(), whatIf: PlanWhatI
     jobs.push({ id: m.id, label: `${name(m.player1_id)} v ${name(m.player2_id)}`, stage: 'group', round: 'G', ri: 0, slot: 0, order: m.order_no, p1: m.player1_id, p2: m.player2_id, bestOf: bo, deps: [], afterGroups: false, virtual: virtualGroups, fixed: fixedOf(m) });
   }
   function fixedOf(m: Match): Job['fixed'] {
-    if (!m.board || !boards.includes(m.board)) return undefined;
+    // a match being scored somewhere other than one of the plan's boards still keeps its players busy
+    const onBoard = !!m.board && boards.includes(m.board);
+    if (!onBoard && m.status !== 'live') return undefined;
     if (m.status === 'live') {
       // what's left: the legs still to play from the current score, less how far into this leg they are
       const x = est(m.player1_id, m.player2_id, m.best_of, [m.p1_legs, m.p2_legs]);
@@ -178,11 +182,14 @@ export function planNight(d: TournamentData, now = Date.now(), whatIf: PlanWhatI
       const leg = st.currentLeg;
       const startOf = (pid: string) => cfg.handicaps?.[pid] ?? cfg.startScore;
       const into = leg ? 1 - (leg.remaining[m.player1_id!] + leg.remaining[m.player2_id!]) / (startOf(m.player1_id!) + startOf(m.player2_id!)) : 0;
-      const left = Math.max(60_000, (x.mean - Math.min(0.9, Math.max(0, into)) * x.legSeconds) * 1000);
+      const byScore = (x.mean - Math.min(0.9, Math.max(0, into)) * x.legSeconds) * 1000;
+      // and by the clock: a typical game this long minus the time it has been on (ignored once it's overrunning)
+      const byClock = est(m.player1_id, m.player2_id, m.best_of).mean * 1000 - (m.started_at ? now - Date.parse(m.started_at) : 0);
+      const left = Math.max(60_000, byClock > 0 ? (byScore + byClock) / 2 : byScore);
       varOf.set(m.id, (x.sd * 1000) ** 2 * 0.5);
-      return { board: m.board, start: m.started_at ? Date.parse(m.started_at) : now, end: now + left, status: 'live' };
+      return { board: onBoard ? m.board! : OFF_BOARD, start: m.started_at ? Date.parse(m.started_at) : now, end: now + left, status: 'live' };
     }
-    if (m.status === 'pending' && m.player1_id && m.player2_id) return { board: m.board, start: now, end: now + dur(m.best_of, m.player1_id, m.player2_id), status: 'called' };
+    if (m.status === 'pending' && m.player1_id && m.player2_id) return { board: m.board!, start: now, end: now + dur(m.best_of, m.player1_id, m.player2_id), status: 'called' };
   }
   // knockout (and plate): the real bracket if it's been drawn, else the bracket that will be drawn
   const koDrawn = d.matches.some((m) => m.stage === 'ko');
@@ -242,13 +249,15 @@ export function planNight(d: TournamentData, now = Date.now(), whatIf: PlanWhatI
   const playerFree = new Map<string, number>();
   const lastEnd = new Map<string, number>(); // when each player's latest match ends (for spacing)
   for (const m of d.matches) if (m.status === 'complete' && m.completed_at) for (const p of [m.player1_id, m.player2_id]) if (p) lastEnd.set(p, Math.max(lastEnd.get(p) ?? 0, Date.parse(m.completed_at)));
-  const boardFree = new Map<string, number>(boards.map((b) => [b, t0]));
+  // a board that has just finished a game needs the changeover before the next one starts
+  const lastDone = (b: string) => Math.max(0, ...d.matches.filter((m) => m.board === b && m.status === 'complete' && m.completed_at).map((m) => Date.parse(m.completed_at!)));
+  const boardFree = new Map<string, number>(boards.map((b) => [b, Math.max(t0, lastDone(b) + changeover)]));
   const end = new Map<string, number>(doneEnd);
   const items: PlanItem[] = [];
   const boardVar = new Map<string, number>(boards.map((b) => [b, 0]));
   const place = (j: Job, board: string, s: number, e: number, status: PlanItem['status']) => {
     end.set(j.id, e);
-    boardFree.set(board, Math.max(boardFree.get(board) ?? 0, e + changeover)); // calling, chalking, bull-up
+    if (board !== OFF_BOARD) boardFree.set(board, Math.max(boardFree.get(board) ?? 0, e + changeover)); // calling, chalking, bull-up
     if (!varOf.has(j.id)) varOf.set(j.id, (est(j.p1, j.p2, j.bestOf).sd * 1000) ** 2);
     boardVar.set(board, (boardVar.get(board) ?? 0) + varOf.get(j.id)!);
     for (const p of [j.p1, j.p2]) if (p) { playerFree.set(p, e + rest); lastEnd.set(p, e); }

@@ -13,6 +13,13 @@ The version is shown at the bottom of the home page (`Oche v1.0.0 · build abc12
    working until it has been run.
 4. Version bump: `1.0.x` for fixes, `1.x.0` for small features, with an entry below.
 
+## 1.4.1 – 2 December 2026
+
+- **Night plan keeps up with the night:** a game still going is estimated from both its score and how
+  long it has been on (so the plan doesn't assume it has just started); a board that has just
+  finished allows the changeover before its next game; a game scored away from the boards keeps its
+  players busy without being planned twice.
+
 ## 1.4.0 – 2 December 2026
 
 - **Game order** on the Plan tab: *Spread games out* (as before) or *As fast as possible* – games go

@@ -235,6 +235,57 @@ describe('as fast as possible', () => {
   });
 });
 
+describe('adjusts through the night', () => {
+  const co = (p: ReturnType<typeof planNight>) => p.model.field.changeover * 1000;
+  it('a game finishing early brings the next one on that board forward; a slow one pushes it back', () => {
+    const d = night({ boards: ['1', '2'] }, true);
+    const p0 = planNight(d, NOW);
+    const first = p0.items.find((i) => i.board === '1')!;
+    const m = d.matches.find((x) => x.id === first.id)!;
+    const nextOn1 = (p: ReturnType<typeof planNight>) => p.items.filter((i) => i.board === '1' && i.status === 'planned').sort((a, b) => a.start - b.start)[0];
+    // board 2's first game started at the same time and is still going
+    const other = d.matches.find((x) => x.id === p0.items.find((i) => i.board === '2')!.id)!;
+    Object.assign(other, { board: '2', status: 'live', bull_up_winner_id: other.player1_id, started_at: new Date(NOW).toISOString() });
+    // 5 minutes in, board 1's game is already over (quick 2–0)
+    const t = NOW + 5 * 60_000;
+    Object.assign(m, { board: '1', status: 'complete', winner_id: m.player1_id, p1_legs: 2, p2_legs: 0, bull_up_winner_id: m.player1_id, started_at: new Date(NOW).toISOString(), completed_at: new Date(t).toISOString() });
+    const quick = planNight(d, t);
+    expect(nextOn1(quick).start).toBe(t + co(quick)); // straight after the changeover
+    // compared with the same moment if that game were still going, everything after it comes forward
+    const stillOn = planNight({ ...d, matches: d.matches.map((x) => (x.id === m.id ? { ...x, status: 'live' as const, winner_id: null, p1_legs: 0, p2_legs: 0, completed_at: null } : x)) }, t);
+    expect(nextOn1(quick).start).toBeLessThan(nextOn1(stillOn).start);
+    expect(quick.finish).toBeLessThanOrEqual(stillOn.finish);
+    // instead: still going 25 minutes in at 1–1 – the board stays busy past now
+    Object.assign(m, { status: 'live', winner_id: null, p1_legs: 1, p2_legs: 1, completed_at: null });
+    const late = NOW + 25 * 60_000;
+    const slow = planNight(d, late);
+    const live = slow.items.find((i) => i.id === m.id)!;
+    expect(live.status).toBe('live');
+    expect(live.end).toBeGreaterThan(late);
+    expect(nextOn1(slow).start).toBeGreaterThanOrEqual(live.end + co(slow));
+  });
+  it('a game called by hand, or scored away from the boards, is planned as it is (not twice)', () => {
+    const d = night({ boards: ['1', '2'] }, true);
+    const pick = d.matches[d.matches.length - 1]; // the last fixture, called early by hand
+    Object.assign(pick, { board: '2' });
+    const p = planNight(d, NOW);
+    const it2 = p.items.find((i) => i.id === pick.id)!;
+    expect(it2.status).toBe('called');
+    expect(it2.board).toBe('2');
+    expect(it2.start).toBe(NOW);
+    // a game being scored with no board: its players are busy, it isn't planned again, no board is used
+    const off = d.matches[0];
+    Object.assign(off, { status: 'live', bull_up_winner_id: off.player1_id, started_at: new Date(NOW).toISOString() });
+    const q = planNight(d, NOW);
+    expect(q.items.filter((i) => i.id === off.id)).toHaveLength(1);
+    const offItem = q.items.find((i) => i.id === off.id)!;
+    for (const pid of [off.player1_id, off.player2_id]) {
+      const next = q.items.filter((i) => i.id !== off.id && (i.p1 === pid || i.p2 === pid)).sort((a, b) => a.start - b.start)[0];
+      expect(next.start).toBeGreaterThanOrEqual(offItem.end);
+    }
+  });
+});
+
 describe('gone home', () => {
   it('their matches leave the plan with a warning, and the caller never calls them', () => {
     const d = night({ schedule: { start: '19:00', legMins: 4, players: { A: { gone: true, leave: '19:00' } } } }, true);
