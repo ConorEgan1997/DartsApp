@@ -10,7 +10,7 @@ import { SUPABASE_KEY, SUPABASE_URL } from '../config';
 
 export type Table = 'players' | 'tournaments' | 'groups' | 'tournament_players' | 'matches' | 'legs' | 'visits';
 export type Row = Record<string, any>;
-export interface Membership { id: string; code: string; role: Role; name?: string }
+export interface Membership { id: string; code: string; role: Role; name?: string; quick?: boolean }
 export interface Career { tournaments: (Pick<Tournament, 'id' | 'name' | 'status' | 'config' | 'winner_id' | 'created_at'>)[]; matches: Match[]; legs: LegRow[]; visits: Visit[] }
 export type CallResult = 'ok' | 'gone' | 'taken' | 'board_busy' | 'player_busy';
 export type ChangeHandler = (table: Table, event: 'INSERT' | 'UPDATE' | 'DELETE', row: Row) => void;
@@ -282,8 +282,8 @@ class LocalBackend implements Backend {
   async results(): Promise<Results> {
     const db = this.read();
     return {
-      tournaments: db.tournaments.map((t) => ({ id: t.id, name: t.name, status: t.status, winner_id: t.winner_id, created_at: t.created_at })),
-      matches: db.matches.filter((m) => m.status === 'complete' && m.player1_id && m.player2_id).map((m) => {
+      tournaments: db.tournaments.filter((t) => !t.config.quick).map((t) => ({ id: t.id, name: t.name, status: t.status, winner_id: t.winner_id, created_at: t.created_at })),
+      matches: db.matches.filter((m) => m.status === 'complete' && m.player1_id && m.player2_id && !db.tournaments.find((t) => t.id === m.tournament_id)?.config?.quick).map((m) => {
         const h = db.tournaments.find((t) => t.id === m.tournament_id)?.config?.handicaps ?? {};
         return { ...m, handicap: h[m.player1_id] !== undefined || h[m.player2_id] !== undefined };
       }) as any,

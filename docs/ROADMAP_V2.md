@@ -38,3 +38,4 @@ voids, arrivals and early leavers, the learning night plan.
 ## Feedback log
 
 - _2026-12-02 – v1.0.0 released._
+- _2026-12-11 – v1.5.0: one-off games (double in, bull-up / pick / coin toss), My night, TV planned times and finish, night report._

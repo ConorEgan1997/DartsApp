@@ -33,7 +33,7 @@ export function useResults(s?: TournamentStore, fresh = false) {
   }, []);
   const merged = useMemo<Results | null>(() => {
     if (!data) return null;
-    if (!s?.data) return data;
+    if (!s?.data || s.data.tournament.config.quick) return data; // a one-off game doesn't count
     const tid = s.id;
     const cfg = s.data.tournament.config;
     const local = s.data.matches.filter((m) => m.status === 'complete' && m.player1_id && m.player2_id)

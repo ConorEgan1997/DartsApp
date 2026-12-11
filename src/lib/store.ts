@@ -405,6 +405,23 @@ export class TournamentStore {
     }
   }
 
+  /**
+   * Set up a one-off game in this (fresh) tournament: two players, one match. `first`: who throws
+   * first – 'bull' (bull-up on the scoring screen), a player's id, or 'random'.
+   */
+  async setupQuick(p1: { name: string; existing?: Player }, p2: { name: string; existing?: Player }, bestOf: number, first: string) {
+    if (this.data!.matches.length) return this.data!.matches[0].id;
+    await this.addPlayer(p1.name, p1.existing);
+    await this.addPlayer(p2.name, p2.existing);
+    const [a, b] = this.data!.entrants.map((e) => e.player_id);
+    const starter = first === 'random' ? (Math.random() < 0.5 ? a : b) : first === 'p1' ? a : first === 'p2' ? b : null;
+    const m = blankMatch({ tournament_id: this.id, stage: 'group', round: 'G', best_of: bestOf, player1_id: a, player2_id: b, order_no: 1 });
+    if (starter) Object.assign(m, { bull_up_winner_id: starter, status: 'live', started_at: new Date().toISOString() });
+    await this.insert('matches', [m]);
+    await this.update('tournaments', { id: this.id }, { status: 'groups' });
+    return m.id;
+  }
+
   /** Take a called (not started) match off its board. It keeps its place in the queue. */
   uncall(matchId: string) {
     const m = this.match(matchId);
@@ -550,7 +567,7 @@ export class TournamentStore {
     const st = this.state(m);
     if (st.complete || !st.currentLeg || !st.currentThrower) throw new Error('Match is not in progress');
     const leg = st.currentLeg;
-    const res = evalVisit(leg.remaining[st.currentThrower], { darts: input.darts, total: input.total ?? 0, darts_used: input.darts_used ?? 3, dbl_attempts: input.dbl_attempts ?? 0, bust: input.bust }, this.cfg.outRule);
+    const res = evalVisit(leg.remaining[st.currentThrower], { darts: input.darts, total: input.total ?? 0, darts_used: input.darts_used ?? 3, dbl_attempts: input.dbl_attempts ?? 0, bust: input.bust }, this.cfg.outRule, !leg.opened[st.currentThrower]);
     if (res.error && res.error !== 'Visit incomplete') throw new Error(res.error);
     const seq = Math.max(-1, ...this.data!.visits.filter((v) => v.match_id === m.id && v.leg_no === leg.legNo).map((v) => v.seq)) + 1;
     const v: Visit = {
@@ -584,7 +601,7 @@ export class TournamentStore {
     const v = this.data!.visits.find((x) => x.id === visitId)!;
     const m = this.match(v.match_id)!;
     const next = { ...v, ...patch };
-    const r = evalVisit(this.remainingBefore(next), next, this.cfg.outRule);
+    const r = evalVisit(this.remainingBefore(next), next, this.cfg.outRule, this.needsInBefore(next));
     if (r.error && r.error !== 'Visit incomplete') throw new Error(r.error);
     const trial = this.data!.visits.map((x) => (x.id === visitId ? next : x)).filter((x) => x.match_id === m.id);
     const st = stateFor(m, this.t, this.data!.legs, trial);
@@ -594,6 +611,14 @@ export class TournamentStore {
   }
 
   /** The player's remaining score before a given visit. */
+  /** double-in: hadn't this player hit their opening double yet when this visit was thrown? */
+  needsInBefore(v: Visit) {
+    if (this.cfg.inRule !== 'double') return false;
+    const leg = this.state(this.match(v.match_id)!).legs.find((l) => l.legNo === v.leg_no);
+    if (!leg) return true;
+    const i = leg.visits.findIndex((x) => x.visit.id === v.id);
+    return !leg.visits.slice(0, i < 0 ? leg.visits.length : i).some((x) => x.visit.player_id === v.player_id && x.openedIn);
+  }
   remainingBefore(v: Visit) {
     const m = this.match(v.match_id)!;
     const st = this.state(m);
@@ -629,7 +654,7 @@ export class TournamentStore {
     if (changed) this.updateMatch(matchId, patch);
     // a match that is (or was) finished: its summary must follow, even if this device never sent it before
     this.syncStats(matchId, m.status === 'complete' || patch.status === 'complete');
-    if (m.stage !== 'group') { this.progress(); this.syncTournamentWinner(); }
+    if (m.stage !== 'group' || this.cfg.quick) { this.progress(); this.syncTournamentWinner(); }
     // board caller: this device just freed a board, so it calls the next match there
     if (justFinished && this.cfg.autoCall && m.board) this.callBoards([m.board]);
   }
@@ -702,6 +727,14 @@ export class TournamentStore {
   }
 
   syncTournamentWinner() {
+    if (this.cfg.quick) {
+      // a one-off game: the tournament is just the wrapper round its single match
+      const m = this.data!.matches[0];
+      const done = !!m && m.status === 'complete' && !!m.winner_id;
+      const status = done ? 'complete' : 'groups';
+      if (status !== this.t.status || (done ? m.winner_id : null) !== this.t.winner_id) this.update('tournaments', { id: this.id }, { status, winner_id: done ? m.winner_id : null });
+      return;
+    }
     const f = finalMatch(this.data!.matches);
     if (!f) return;
     const done = f.status === 'complete' && !!f.winner_id;

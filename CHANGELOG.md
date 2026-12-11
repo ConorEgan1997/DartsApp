@@ -13,6 +13,23 @@ The version is shown at the bottom of the home page (`Oche v1.0.0 · build abc12
    working until it has been run.
 4. Version bump: `1.0.x` for fixes, `1.x.0` for small features, with an entry below.
 
+## 1.5.0 – 11 December 2026
+
+- **One-off games** (home → *🎯 One-off game*): two players, no tournament. Pick the start score
+  (301 / 501 / 701 or any), straight or **double in**, double / master / straight out, best of 1–11,
+  and who throws first: bull-up, either player, or a coin toss. *Rematch* keeps the settings and
+  swaps the first thrower. One-off games stay out of rankings, ratings, the Order of Merit and the
+  planner (setup part 11 keeps them out of the shared results feed).
+- **Double in** is also a tournament setting (*Start rule*): darts only count from the first double
+  (bull counts); the scorer shows *needs a double to start* and the left-preview says *no double yet*.
+- **My night** on the Overview: once a phone is set to a player, it shows their next game with the
+  planned time and minutes to go (or *You're up on Board 2*), won–lost, games left and group position.
+- **TV "Up next"** shows each waiting game's planned time, in planned order, and the header shows the
+  night's estimated finish.
+- **Night report** (*Report* tab when a tournament is complete, or *Night report & share* on the
+  champion card): champion and final, every knockout result, awards, top averages, group tables and
+  the night in numbers – share as WhatsApp text, copy, print / save as PDF, or the picture card.
+
 ## 1.4.4 – 2 December 2026
 
 - **Fairer plan and board caller:** when a group's next game is waiting on someone who isn't here,

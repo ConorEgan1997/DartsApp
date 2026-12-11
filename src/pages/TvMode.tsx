@@ -1,4 +1,5 @@
 // Big-screen view for a pub TV or laptop: cycles through live scores, tables, bracket and leaders.
+import { modelFor, planNight } from '../lib/schedule';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
 import { useRole, useTournament, type TournamentStore } from '../lib/store';
@@ -14,6 +15,7 @@ import { QR, joinLink } from '../components/QR';
 import { useRatings } from '../lib/useRatings';
 import { START_RATING, winChance } from '../lib/ratings';
 
+const hhmm = (t: number) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 type Slide = 'live' | 'groups' | 'bracket' | 'leaders' | 'next' | 'champion' | 'join';
 const SLIDE_SECONDS = 15;
 const LABEL: Record<Slide, string> = { join: 'Follow live', live: 'Live', groups: 'Groups', bracket: 'Knockout', leaders: 'Leaders', next: 'Up next', champion: 'Champion' };
@@ -30,8 +32,12 @@ export default function TvMode() {
 function Tv({ s }: { s: TournamentStore }) {
   const d = s.data!;
   const live = d.matches.filter((m) => m.status === 'live' && m.player1_id && m.player2_id);
+  // the night plan (worked out here, updated each minute and with every result): when games are likely
+  const minute = Math.floor(Date.now() / 60_000);
+  const plan = useMemo(() => (d.tournament.status === 'setup' || d.tournament.status === 'complete' ? null : planNight(d, Date.now(), {}, modelFor(d, s.modelData?.rows ?? [], Date.now(), s.untimedIds))), [d.matches, d.tournament.config, d.entrants, minute]);
+  const planned = new Map(plan?.items.map((x) => [x.id, x.start]) ?? []);
   const upcoming = d.matches.filter((m) => m.status === 'pending' && m.player1_id && m.player2_id)
-    .sort((a, b) => (a.board ? 0 : 1) - (b.board ? 0 : 1) || a.order_no - b.order_no); // called matches first
+    .sort((a, b) => (a.board ? 0 : 1) - (b.board ? 0 : 1) || (planned.get(a.id) ?? Infinity) - (planned.get(b.id) ?? Infinity) || a.order_no - b.order_no); // called first, then as planned
   const hasKo = d.matches.some((m) => m.stage === 'ko');
 
   // live scores get every other slot while matches are being played
@@ -83,7 +89,10 @@ function Tv({ s }: { s: TournamentStore }) {
           <div className="font-display text-[calc(var(--u)*5)] font-extrabold leading-none tracking-[0.2em] text-oche-400">{d.tournament.code}</div>
         </div>
         <div className="rounded-[calc(var(--u)*0.8)] bg-white p-[calc(var(--u)*0.4)]" title="Scan to join"><QR text={joinLink(d.tournament.code)} size={0} className="h-[calc(var(--u)*11)] w-[calc(var(--u)*11)] min-h-[64px] min-w-[64px]" /></div>
-        <div className="hidden text-right font-display text-[calc(var(--u)*4)] tabular sm:block">{new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}</div>
+        <div className="hidden text-right sm:block">
+          <div className="font-display text-[calc(var(--u)*4)] tabular">{hhmm(now)}</div>
+          {plan && <div className="text-[max(11px,calc(var(--u)*1.5))] uppercase tracking-widest text-white/50" data-testid="tv-finish">Finish ~{hhmm(plan.finish)}</div>}
+        </div>
       </header>
 
       <main className="relative flex-1 overflow-y-auto px-[2.5vw] pb-[calc(var(--u)*1)]" onClick={() => setI((x) => (x + 1) % slides.length)}>
@@ -92,7 +101,7 @@ function Tv({ s }: { s: TournamentStore }) {
           {slide === 'groups' && <GroupsSlide s={s} />}
           {slide === 'bracket' && <FitToScreen><Bracket s={s} stage="ko" /></FitToScreen>}
           {slide === 'leaders' && <LeadersSlide s={s} />}
-          {slide === 'next' && <NextSlide s={s} upcoming={upcoming.slice(0, 8)} />}
+          {slide === 'next' && <NextSlide s={s} upcoming={upcoming.slice(0, 8)} planned={planned} />}
           {slide === 'champion' && <ChampionSlide s={s} />}
           {slide === 'join' && (
             <div className="flex h-full items-center justify-center gap-[5vw]">
@@ -247,7 +256,7 @@ function LeadersSlide({ s }: { s: TournamentStore }) {
   );
 }
 
-function NextSlide({ s, upcoming }: { s: TournamentStore; upcoming: Match[] }) {
+function NextSlide({ s, upcoming, planned }: { s: TournamentStore; upcoming: Match[]; planned: Map<string, number> }) {
   return (
     <div className="grid h-full grid-cols-1 content-start gap-[1.5vw] landscape:grid-cols-2">
       {upcoming.map((m) => (
@@ -262,6 +271,12 @@ function NextSlide({ s, upcoming }: { s: TournamentStore; upcoming: Match[] }) {
             <div className="truncate font-display text-[calc(var(--u)*4)] font-bold">{s.name(m.player1_id)} <span className="text-white/30">v</span> {s.name(m.player2_id)}</div>
             {m.marker_player_id && <div className="text-[max(12px,calc(var(--u)*1.8))] text-white/55">✎ Marker: <b className="text-white/80">{s.name(m.marker_player_id)}</b></div>}
           </div>
+          {!m.board && planned.has(m.id) && (
+            <div className="text-right">
+              <div className="text-[max(11px,calc(var(--u)*1.4))] uppercase tracking-widest text-white/40">about</div>
+              <div className="font-display text-[calc(var(--u)*3.6)] font-bold tabular text-white/80">{hhmm(planned.get(m.id)!)}</div>
+            </div>
+          )}
         </div>
       ))}
     </div>

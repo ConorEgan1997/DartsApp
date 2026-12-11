@@ -21,6 +21,10 @@ export interface StageLengths {
 export interface TournamentConfig {
   startScore: number;            // 301 / 501 / 701 or custom
   outRule: OutRule;
+  /** 'double': players start scoring only once they hit a double (default straight in) */
+  inRule?: 'straight' | 'double';
+  /** a one-off game (not a tournament): hidden from tournament lists, rankings and learning */
+  quick?: boolean;
   numGroups: number;
   playersPerGroup: number;
   qualifiersPerGroup: number;

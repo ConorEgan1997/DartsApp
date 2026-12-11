@@ -34,6 +34,9 @@ export default function ConfigEditor({ cfg, onChange, lockedStructure }: { cfg: 
         <Field label="Finish rule">
           <Segmented value={cfg.outRule} onChange={(v) => onChange({ outRule: v })} options={[{ value: 'double', label: 'Double out' }, { value: 'master', label: 'Master out' }, { value: 'straight', label: 'Straight out' }]} />
         </Field>
+        <Field label="Start rule">
+          <Segmented value={cfg.inRule ?? 'straight'} onChange={(v) => onChange({ inRule: v })} options={[{ value: 'straight', label: 'Straight in' }, { value: 'double', label: 'Double in' }]} />
+        </Field>
       </div>
 
       {!lockedStructure && (

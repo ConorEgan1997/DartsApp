@@ -10,6 +10,7 @@ import { WinChance } from '../components/WinChance';
 import { LegChart } from '../components/LegChart';
 import { useRatings } from '../lib/useRatings';
 import { getMe } from '../lib/me';
+import { useRematch } from './QuickGame';
 import { Button, Input, Modal, Segmented, Spinner, cx, tapGuard, toastErr, useConfirm } from '../components/ui';
 
 type Mode = 'total' | 'darts';
@@ -74,6 +75,7 @@ export default function Scorer() {
 }
 
 function stageText(s: TournamentStore, m: Match) {
+  if (s.cfg.quick) return `${s.cfg.startScore}${s.cfg.inRule === 'double' ? ' · double in' : ''} · ${s.cfg.outRule === 'double' ? 'double out' : s.cfg.outRule === 'master' ? 'master out' : 'straight out'}`;
   if (m.stage === 'group') return s.data!.groups.find((g) => g.id === m.group_id)?.name ?? 'Group';
   return (m.stage === 'plate' ? 'Plate ' : '') + roundLabel(m.round);
 }
@@ -81,7 +83,7 @@ function stageText(s: TournamentStore, m: Match) {
 export function ScorerInner({ s, m }: { s: TournamentStore; m: Match }) {
   const st = s.state(m);
   const kiosk = useContext(KioskCtx);
-  const back = kiosk ? `/t/${s.id}/board/${encodeURIComponent(kiosk.board)}` : `/t/${s.id}/${m.stage === 'group' ? 'matches' : 'knockout'}`;
+  const back = kiosk ? `/t/${s.id}/board/${encodeURIComponent(kiosk.board)}` : s.cfg.quick ? '/' : `/t/${s.id}/${m.stage === 'group' ? 'matches' : 'knockout'}`;
   const mine = s.isMarker(m);
   const { isAdmin } = useRole(s.id);
   const name = getName();
@@ -118,10 +120,12 @@ function Spectate({ s, m, st, back, defaultName }: { s: TournamentStore; m: Matc
   const taken = s.markerFresh(m);
   const kiosk = useContext(KioskCtx);
   // board iPad: claims its board's match by itself (unless a phone is already marking it)
+  // …and so does the phone that started a one-off game (nobody else needs to mark it)
   useEffect(() => {
-    if (!kiosk || taken || busy) return;
+    if (!(kiosk || s.cfg.quick) || taken || busy || m.status === 'complete') return;
     setBusy(true);
-    s.claimMatch(m.id, `Board ${kiosk.board}`).catch((e) => toastErr(e.message)).finally(() => setBusy(false));
+    const who = kiosk ? `Board ${kiosk.board}` : (localStorage.getItem('oche-marker-name') || 'Scorer');
+    s.claimMatch(m.id, who).catch((e) => toastErr(e.message)).finally(() => setBusy(false));
   }, [kiosk, taken, m.id]);
   const me = getMe(s.id);
   const assigned = m.marker_player_id && !m.marker_id ? m.marker_player_id : null;
@@ -253,7 +257,7 @@ function PlayerPanel({ s, m, st, pid }: { s: TournamentStore; m: Match; st: Matc
   const ms = matchPlayerStats(st, pid);
   const mine = leg.visits.filter((v) => v.visit.player_id === pid);
   const last = mine[mine.length - 1];
-  const route = active ? checkoutRoute(rem, s.cfg.outRule) : null;
+  const route = active && leg.opened[pid] ? checkoutRoute(rem, s.cfg.outRule) : null;
   return (
     <div className={cx('relative flex flex-col items-center rounded-2xl border-2 px-2 pb-2 pt-2', active ? 'border-oche-500 bg-oche-500/10' : 'border-transparent bg-board-900')}>
       <div className="flex w-full items-center justify-center gap-1.5">
@@ -262,7 +266,7 @@ function PlayerPanel({ s, m, st, pid }: { s: TournamentStore; m: Match; st: Matc
         {leg.starter === pid && <span title="Started this leg" className="text-[10px] text-white/40">●</span>}
       </div>
       <div className={cx('font-display font-extrabold leading-none tabular', active ? 'text-white' : 'text-white/60', rem >= 100 ? 'text-[4.5rem]' : 'text-[5rem]')}>{rem}</div>
-      <div className="mt-0.5 h-5 text-sm font-semibold text-oche-400">{route ? route.map(dartLabel).join(' ') : ''}</div>
+      <div className="mt-0.5 h-5 text-sm font-semibold text-oche-400">{!leg.opened[pid] ? <span className="text-amber-300">needs a double to start</span> : route ? route.map(dartLabel).join(' ') : ''}</div>
       <div className="mt-1 grid w-full grid-cols-3 text-center text-[11px] text-white/45">
         <div><div className="font-display text-xl font-bold text-white">{st.legsWon[pid]}</div>legs</div>
         <div><div className="font-display text-xl text-white/90 tabular">{fmt(ms.avg, 1)}</div>avg</div>
@@ -310,6 +314,7 @@ function Live({ s, m, st, back }: { s: TournamentStore; m: Match; st: MatchState
   const rule = s.cfg.outRule;
   const thrower = st.currentThrower!;
   const rem = st.currentLeg!.remaining[thrower];
+  const needIn = !st.currentLeg!.opened[thrower]; // double-in: hasn't started scoring yet
   const legNo = st.currentLeg!.legNo;
   const last = s.lastVisit(m.id);
   const lastScored = last ? st.legs.flatMap((l) => l.visits).find((v) => v.visit.id === last.id) : undefined;
@@ -335,14 +340,15 @@ function Live({ s, m, st, back }: { s: TournamentStore; m: Match; st: MatchState
   const submitTotal = (t: number) => {
     if (!Number.isInteger(t) || t < 0 || t > 180 || IMPOSSIBLE_VISITS.has(t)) { setEntry(''); return toastErr(`${t} isn't a possible score`); }
     if (t === rem && minDartsToFinish(rem, rule) <= 3) return setPrompt({ kind: 'checkout', total: t });
-    const r = evalVisit(rem, { darts: null, total: t, darts_used: 3, dbl_attempts: 0 }, rule);
-    if (needsDoublePrompt(rem, r.after, r.bust)) return setPrompt({ kind: 'doubles', total: t });
+    const r = evalVisit(rem, { darts: null, total: t, darts_used: 3, dbl_attempts: 0 }, rule, needIn);
+    if (r.error) { setEntry(''); return toastErr(r.error); }
+    if (!needIn && needsDoublePrompt(rem, r.after, r.bust)) return setPrompt({ kind: 'doubles', total: t });
     submit({ darts: null, total: t });
   };
 
   const addDart = (d: Dart) => {
     const next = [...darts, d];
-    const r = evalVisit(rem, { darts: next, total: 0, darts_used: 3, dbl_attempts: 0 }, rule);
+    const r = evalVisit(rem, { darts: next, total: 0, darts_used: 3, dbl_attempts: 0 }, rule, needIn);
     if (r.bust || r.checkout || next.length === 3) submit({ darts: next });
     else setDarts(next);
   };
@@ -403,7 +409,7 @@ function Live({ s, m, st, back }: { s: TournamentStore; m: Match; st: MatchState
         <div className="flex flex-1 flex-col px-2 safe-bottom">
           <div className={cx('relative mb-1.5 flex h-14 items-center rounded-2xl bg-board-900 font-display text-5xl font-bold tabular', entry ? 'justify-start pl-5' : 'justify-center')}>
             {entry || <span className="text-2xl text-white/25">{s.name(thrower)} to throw</span>}
-            {entry && <LeftPreview rem={rem} typed={parseInt(entry, 10)} rule={rule} />}
+            {entry && <LeftPreview rem={rem} typed={parseInt(entry, 10)} rule={rule} needIn={needIn} />}
           </div>
           <div className="mb-1.5 grid grid-cols-5 gap-1.5">
             {[0, 26, 41, 45, 60, 81, 85, 100, 140, 180].map((q) => (
@@ -537,7 +543,7 @@ function EditVisit({ s, v, onDone }: { s: TournamentStore; v: Visit; onDone: () 
   const patch: Partial<Visit> = mode === 'darts'
     ? { darts, total: 0, darts_used: 3, dbl_attempts: 0, bust: false }
     : { darts: null, total: t, darts_used: used, dbl_attempts: att, bust };
-  const preview = evalVisit(before, { darts: patch.darts ?? null, total: patch.total ?? 0, darts_used: patch.darts_used ?? 3, dbl_attempts: patch.dbl_attempts ?? 0, bust: patch.bust }, rule);
+  const preview = evalVisit(before, { darts: patch.darts ?? null, total: patch.total ?? 0, darts_used: patch.darts_used ?? 3, dbl_attempts: patch.dbl_attempts ?? 0, bust: patch.bust }, rule, s.needsInBefore(v));
   const incomplete = mode === 'darts' && !preview.bust && !preview.checkout && darts.length < 3;
   const err = incomplete ? 'Enter all 3 darts (use MISS for a miss)' : preview.error;
   const save = () => {
@@ -637,7 +643,7 @@ function Summary({ s, m, st, back, canEdit }: { s: TournamentStore; m: Match; st
           <LegChart st={st} name={s.name} start={(pid) => s.startFor(pid)} />
         </div>
         <div className="mt-6 space-y-2">
-          {kiosk ? <Button variant="primary" className="w-full py-4 text-lg" onClick={kiosk.done}>Done – ready for the next match</Button> : <>
+          {kiosk ? <Button variant="primary" className="w-full py-4 text-lg" onClick={kiosk.done}>Done – ready for the next match</Button> : s.cfg.quick ? <QuickAfter s={s} /> : <>
             {next && <Button variant="primary" className="w-full py-3" onClick={() => nav(`/t/${s.id}/match/${next.id}`)}>Next match: {s.name(next.player1_id)} v {s.name(next.player2_id)}</Button>}
             <Button className="w-full" onClick={() => nav(back)}>Back to {m.stage === 'group' ? 'matches' : 'bracket'}</Button>
           </>}
@@ -671,12 +677,14 @@ function AwardedResult({ s, m, back }: { s: TournamentStore; m: Match; back: str
 }
 
 /** While a total is being typed: what would be left (and a way out), before Enter – for "what do I need?" */
-function LeftPreview({ rem, typed, rule }: { rem: number; typed: number; rule: TournamentStore['cfg']['outRule'] }) {
+function LeftPreview({ rem, typed, rule, needIn = false }: { rem: number; typed: number; rule: TournamentStore['cfg']['outRule']; needIn?: boolean }) {
   let text: string, tone = 'text-white/60';
   if (!Number.isInteger(typed) || typed > 180 || IMPOSSIBLE_VISITS.has(typed)) { text = 'not possible'; tone = 'text-flight-400'; }
   else {
-    const r = evalVisit(rem, { darts: null, total: typed, darts_used: 3, dbl_attempts: 0 }, rule);
-    if (r.bust) { text = 'bust'; tone = 'text-flight-400'; }
+    const r = evalVisit(rem, { darts: null, total: typed, darts_used: 3, dbl_attempts: 0 }, rule, needIn);
+    if (needIn && typed === 0) { text = 'no double yet'; tone = 'text-amber-300'; }
+    else if (r.error) { text = 'not possible'; tone = 'text-flight-400'; }
+    else if (r.bust) { text = 'bust'; tone = 'text-flight-400'; }
     else if (r.after === 0) { text = 'game shot'; tone = 'text-oche-400'; }
     else {
       const route = checkoutRoute(r.after, rule);
@@ -684,4 +692,19 @@ function LeftPreview({ rem, typed, rule }: { rem: number; typed: number; rule: T
     }
   }
   return <span data-testid="left-preview" className={cx('absolute right-3 top-1/2 max-w-[58%] -translate-y-1/2 truncate text-right font-sans text-sm font-semibold', tone)}>{text}</span>;
+}
+
+/** After a one-off game: rematch (the other player throws first), a new game, or home. */
+function QuickAfter({ s }: { s: TournamentStore }) {
+  const nav = useNavigate();
+  const rematch = useRematch(s.id);
+  return (
+    <>
+      <Button variant="primary" className="w-full py-3" onClick={rematch}>Rematch</Button>
+      <div className="grid grid-cols-2 gap-2">
+        <Button onClick={() => nav('/quick')}>New game</Button>
+        <Button onClick={() => nav('/')}>Home</Button>
+      </div>
+    </>
+  );
 }

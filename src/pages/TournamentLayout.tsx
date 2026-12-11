@@ -14,6 +14,7 @@ import MatchesPage from './MatchesPage';
 const StatsPage = lazy(() => import('./StatsPage'));
 import SetupPage from './SetupPage';
 const NightPlan = lazy(() => import('./NightPlan'));
+const ReportPage = lazy(() => import('./ReportPage'));
 const AdminPage = lazy(() => import('./AdminPage'));
 
 const STAGE: Record<string, string> = { setup: 'Setting up', groups: 'Group stage', knockout: 'Knockout', complete: 'Complete' };
@@ -41,8 +42,10 @@ export default function TournamentLayout() {
   const share = () => setInviteOpen(true);
 
   const tabs: [string, string][] = [['', 'Overview']];
+  if (d.tournament.config.quick) return <Navigate to={`/q/${id}`} replace />; // a one-off game has no tournament screens
   if (d.tournament.status === 'setup') { if (isAdmin) tabs.push(['setup', 'Setup']); }
   else tabs.push(['groups', 'Groups'], ['knockout', 'Knockout'], ['matches', 'Matches'], ['stats', 'Stats']);
+  if (d.tournament.status === 'complete') tabs.push(['report', 'Report']);
   if (isAdmin && d.tournament.status !== 'complete') tabs.push(['plan', 'Plan']);
   if (isAdmin) tabs.push(['admin', 'Admin']);
 
@@ -76,6 +79,7 @@ export default function TournamentLayout() {
           <Route path="knockout" element={<KnockoutPage s={s} />} />
           <Route path="matches" element={<MatchesPage s={s} />} />
           <Route path="stats" element={<StatsPage s={s} />} />
+          <Route path="report" element={<ReportPage s={s} />} />
           <Route path="plan" element={isAdmin ? <NightPlan s={s} /> : <Navigate to=".." />} />
           <Route path="admin" element={isAdmin ? <AdminPage s={s} /> : <Navigate to=".." />} />
         </Routes>

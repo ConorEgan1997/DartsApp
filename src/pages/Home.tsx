@@ -12,7 +12,9 @@ export default function Home() {
   const [showPin, setShowPin] = useState(false);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
-  const mine = memberships.list();
+  const all = memberships.list();
+  const mine = all.filter((m) => !m.quick);
+  const games = all.filter((m) => m.quick); // newest first
 
   useEffect(() => { backend.init().catch((e) => setErr(e.message)); }, []);
 
@@ -60,7 +62,24 @@ export default function Home() {
           </form>
         </Card>
 
-        <Button className="mt-3 w-full py-3" onClick={() => nav('/new')}>+ Create a tournament</Button>
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <Button className="py-3" onClick={() => nav('/new')}>+ Create a tournament</Button>
+          <Button className="py-3" onClick={() => nav('/quick')}>🎯 One-off game</Button>
+        </div>
+
+        {games.length > 0 && (
+          <>
+            <SectionTitle>Recent one-off games</SectionTitle>
+            <div className="space-y-2">
+              {games.slice(0, 5).map((m) => (
+                <Link key={m.id} to={`/q/${m.id}`} className="flex items-center justify-between rounded-xl border border-white/5 bg-board-900 px-4 py-3 hover:border-oche-500/40">
+                  <div className="font-semibold">{m.name ?? 'Game'}</div>
+                  <span className="text-xs text-white/40">Open ›</span>
+                </Link>
+              ))}
+            </div>
+          </>
+        )}
 
         {mine.length > 0 && (
           <>

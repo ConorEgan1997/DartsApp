@@ -91,6 +91,8 @@ export function maxDoubleAttempts(rem: number, rule: OutRule, darts = 3) {
 
 // ---- visit evaluation ------------------------------------------------------
 export interface VisitResult {
+  /** double-in: this visit hit the opening double */
+  openedIn?: boolean;
   scored: number;       // points counted (0 on bust)
   before: number;
   after: number;
@@ -103,7 +105,28 @@ export interface VisitResult {
 
 export type VisitInput = Pick<Visit, 'darts' | 'total' | 'darts_used' | 'dbl_attempts'> & { bust?: boolean };
 
-export function evalVisit(before: number, v: VisitInput, rule: OutRule): VisitResult {
+/** A double (or the bull) – what it takes to start scoring in a double-in game. */
+export const isDoubleDart = (d: Dart) => d.m === 2 && d.s > 0;
+
+/**
+ * `needIn`: double-in game and this player hasn't started scoring yet this leg. Darts only count
+ * from the first double; anything before it scores nothing. Typed totals are taken as the score
+ * counted from the opening double (0 = no double yet).
+ */
+export function evalVisit(before: number, v: VisitInput, rule: OutRule, needIn = false): VisitResult {
+  if (needIn && v.darts && v.darts.length) {
+    const k = v.darts.findIndex(isDoubleDart);
+    if (k < 0) return { scored: 0, before, after: before, bust: false, checkout: false, darts: v.darts.length, dblAttempts: 0, error: v.darts.length < 3 ? 'Visit incomplete' : undefined, openedIn: false };
+    const rest = evalVisit(before, { ...v, darts: v.darts.slice(k) }, rule, false);
+    return { ...rest, darts: rest.darts + k, openedIn: !rest.bust };
+  }
+  if (needIn) {
+    const t = v.total;
+    if (t === 0 && !v.bust) return { scored: 0, before, after: before, bust: false, checkout: false, darts: v.darts_used || 3, dblAttempts: 0, openedIn: false };
+    if (t === 1) return { scored: 0, before, after: before, bust: false, checkout: false, darts: 3, dblAttempts: 0, error: 'A double-in visit scores at least 2' };
+    const r = evalVisit(before, v, rule, false);
+    return { ...r, openedIn: !r.bust && !r.error };
+  }
   if (v.darts && v.darts.length) {
     let rem = before;
     let attempts = 0;
@@ -152,6 +175,8 @@ export interface LegState {
   visits: ScoredVisit[];
   winner: string | null;
   remaining: Record<string, number>;
+  /** double-in: who has started scoring this leg (always true in a straight-in game) */
+  opened: Record<string, boolean>;
 }
 
 export interface MatchState {
@@ -169,7 +194,7 @@ export interface MatchState {
 }
 
 /** `startScore` may be a number, or a function giving each player's own start (handicaps). */
-export function replayMatch(match: Match, legRows: LegRow[], visits: Visit[], startScore: number | ((pid: string) => number), rule: OutRule, opts: { alternateStart: boolean; decidingLegBullUp: boolean }): MatchState {
+export function replayMatch(match: Match, legRows: LegRow[], visits: Visit[], startScore: number | ((pid: string) => number), rule: OutRule, opts: { alternateStart: boolean; decidingLegBullUp: boolean; doubleIn?: boolean }): MatchState {
   const p1 = match.player1_id!, p2 = match.player2_id!;
   const legsToWin = Math.ceil(match.best_of / 2);
   const firstStarter = match.bull_up_winner_id ?? (match.bull_up_skipped ? p1 : null);
@@ -200,13 +225,14 @@ export function replayMatch(match: Match, legRows: LegRow[], visits: Visit[], st
     } else starter = opts.alternateStart ? (legNo % 2 === 1 ? firstStarter : other(firstStarter)) : firstStarter;
 
     const start = (pid: string) => (typeof startScore === 'function' ? startScore(pid) : startScore);
-    const leg: LegState = { legNo, starter, visits: [], winner: null, remaining: { [p1]: start(p1), [p2]: start(p2) } };
+    const leg: LegState = { legNo, starter, visits: [], winner: null, remaining: { [p1]: start(p1), [p2]: start(p2) }, opened: { [p1]: !opts.doubleIn, [p2]: !opts.doubleIn } };
     const count: Record<string, number> = { [p1]: 0, [p2]: 0 };
     let expected = starter;
     for (const v of legVisits) {
       if (leg.winner) { st.errors.push(`Leg ${legNo}: visit after the leg was won`); break; }
       if (v.player_id !== expected) st.errors.push(`Leg ${legNo}: visit ${v.seq} thrown out of turn`);
-      const r = evalVisit(leg.remaining[v.player_id], v, rule);
+      const r = evalVisit(leg.remaining[v.player_id], v, rule, !leg.opened[v.player_id]);
+      if (r.openedIn) leg.opened[v.player_id] = true;
       if (r.error && !(r.error === 'Visit incomplete')) st.errors.push(`Leg ${legNo}: ${r.error}`);
       count[v.player_id]++;
       leg.visits.push({ ...r, visit: v, visitNoInLeg: count[v.player_id] });

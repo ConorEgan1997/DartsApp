@@ -37,7 +37,7 @@ const D = { formHalfLife: 50, shrinkLegs: 10, minH2HLegs: 10, months: 0 };
 export function isRealMatch(m: Match, cfg: TournamentConfig) {
   if (m.status !== 'complete' || !m.player1_id || !m.player2_id || !m.winner_id) return false;
   if (m.result_type && m.result_type !== 'played') return false;
-  if (cfg.startScore !== 501 || cfg.outRule !== 'double') return false;
+  if (cfg.startScore !== 501 || cfg.outRule !== 'double' || cfg.inRule === 'double' || cfg.quick) return false;
   const h = cfg.handicaps ?? {};
   return h[m.player1_id] === undefined && h[m.player2_id] === undefined;
 }

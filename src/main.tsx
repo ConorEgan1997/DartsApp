@@ -15,6 +15,8 @@ const TvJoin = lazy(() => import('./pages/TvJoin'));
 const Rankings = lazy(() => import('./pages/Rankings'));
 const CommandCentre = lazy(() => import('./pages/CommandCentre'));
 const Kiosk = lazy(() => import('./pages/Kiosk'));
+const QuickGame = lazy(() => import('./pages/QuickGame'));
+const QuickStart = lazy(() => import('./pages/QuickGame').then((x) => ({ default: x.QuickStart })));
 const BoardPair = lazy(() => import('./pages/Kiosk').then((x) => ({ default: x.BoardPair })));
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
@@ -35,6 +37,8 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
           <Route path="/rankings" element={<Rankings />} />
           <Route path="/t/:id/control" element={<CommandCentre />} />
           <Route path="/board/:code/:board" element={<BoardPair />} />
+          <Route path="/quick" element={<QuickGame />} />
+          <Route path="/q/:id" element={<QuickStart />} />
           <Route path="/t/:id/board/:board" element={<Kiosk />} />
           <Route path="/t/:id/*" element={<TournamentLayout />} />
         </Routes>
