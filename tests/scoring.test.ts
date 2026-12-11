@@ -141,3 +141,33 @@ describe('handicaps', () => {
     expect(st.errors).toEqual([]);
   });
 });
+
+describe('checkout card', () => {
+  const lab = (r: ReturnType<typeof checkoutRoute>) => r?.map((d) => (d.s === 25 ? (d.m === 2 ? 'BULL' : '25') : `${d.m === 3 ? 'T' : d.m === 2 ? 'D' : ''}${d.s}`)).join(' ');
+  it('uses the standard card, singles over small trebles', () => {
+    expect(lab(checkoutRoute(55, 'double'))).toBe('15 D20');
+    expect(lab(checkoutRoute(170, 'double'))).toBe('T20 T20 BULL');
+    expect(lab(checkoutRoute(121, 'double'))).toBe('T20 11 BULL');
+    expect(lab(checkoutRoute(82, 'double'))).toBe('BULL D16');
+    expect(lab(checkoutRoute(39, 'double'))).toBe('7 D16');
+    expect(lab(checkoutRoute(32, 'double'))).toBe('D16');
+  });
+  it('every card route adds up and ends on a double', () => {
+    for (let n = 2; n <= 170; n++) {
+      const r = checkoutRoute(n, 'double');
+      if (!r) continue;
+      expect(r.reduce((a, d) => a + d.s * d.m, 0)).toBe(n);
+      expect(r[r.length - 1].m).toBe(2);
+    }
+  });
+  it('fewer darts left: falls back to what is possible', () => {
+    expect(lab(checkoutRoute(110, 'double', 2))).toBe('T20 BULL');
+    expect(lab(checkoutRoute(50, 'double', 1))).toBe('BULL');
+    expect(lab(checkoutRoute(55, 'double', 2))).toBe('15 D20');
+    expect(checkoutRoute(55, 'double', 1)).toBeNull();
+    expect(minDartsToFinish(50, 'double')).toBe(1);
+  });
+  it('straight out uses singles for set-ups', () => {
+    expect(lab(checkoutRoute(55, 'straight', 2))?.includes('T5')).toBe(false);
+  });
+});

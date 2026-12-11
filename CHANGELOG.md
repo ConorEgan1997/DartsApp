@@ -13,6 +13,13 @@ The version is shown at the bottom of the home page (`Oche v1.0.0 · build abc12
    working until it has been run.
 4. Version bump: `1.0.x` for fixes, `1.x.0` for small features, with an entry below.
 
+## 1.5.1 – 11 December 2026
+
+- **Checkout suggestions follow the standard checkout card** (2–170): e.g. 55 = 15 D20, 121 = T20 11
+  Bull, 82 = Bull D16 – singles for set-ups, never awkward small trebles like T5. Odd scores up to 40
+  use the usual set-ups (39 = 7 D16, 33 = 1 D16). With fewer darts left it shows what's still
+  possible (110 with two darts = T20 Bull).
+
 ## 1.5.0 – 11 December 2026
 
 - **One-off games** (home → *🎯 One-off game*): two players, no tournament. Pick the start score
