@@ -147,7 +147,9 @@ describe('checkout card', () => {
   it('uses the standard card, singles over small trebles', () => {
     expect(lab(checkoutRoute(55, 'double'))).toBe('15 D20');
     expect(lab(checkoutRoute(170, 'double'))).toBe('T20 T20 BULL');
-    expect(lab(checkoutRoute(121, 'double'))).toBe('T20 11 BULL');
+    expect(lab(checkoutRoute(121, 'double'))).toBe('T20 T11 D14');
+    expect(lab(checkoutRoute(125, 'double'))).toBe('BULL 25 BULL');
+    expect(lab(checkoutRoute(52, 'double'))).toBe('20 D16');
     expect(lab(checkoutRoute(82, 'double'))).toBe('BULL D16');
     expect(lab(checkoutRoute(39, 'double'))).toBe('7 D16');
     expect(lab(checkoutRoute(32, 'double'))).toBe('D16');

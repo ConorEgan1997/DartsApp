@@ -13,6 +13,11 @@ The version is shown at the bottom of the home page (`Oche v1.0.0 · build abc12
    working until it has been run.
 4. Version bump: `1.0.x` for fixes, `1.x.0` for small features, with an entry below.
 
+## 1.5.2 – 11 December 2026
+
+- Checkout suggestions now follow the **Flight Club checkout card** (41–170), e.g. 121 = T20 T11 D14,
+  125 = Bull 25 Bull, 52 = 20 D16, 55 = 15 D20.
+
 ## 1.5.1 – 11 December 2026
 
 - **Checkout suggestions follow the standard checkout card** (2–170): e.g. 55 = 15 D20, 121 = T20 11
