@@ -98,3 +98,9 @@ Not in v1: sets format, double-in, league seasons (planned – see [docs/LEAGUE_
 Run `supabase/migrations/006_usage.sql` (setup part 6). The twice-weekly GitHub job then checks database size and monthly active users.
 Above 70% of a free-plan limit it opens a GitHub issue assigned to the repo owner, and GitHub emails you. If the issue is already open, it adds a comment instead.
 Egress and realtime messages can only be seen in Supabase → Organization → Usage. Supabase emails the billing address itself once a quota is exceeded.
+
+## Darts daily (training app)
+
+A separate single-page training app lives in `public/darts-daily/` and is deployed with the site at `…/darts-daily/`.
+Daily challenge and streak, a 100-level path, and a 12-week plan to break a 50 average (Bob's 27, 121, 100 at the 20s,
+doubles circuit, pressure legs, retests every four weeks). Progress is saved in the browser on that device.
