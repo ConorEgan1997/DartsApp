@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Darts daily</title>
-<meta name="claude:search" content="A personal darts practice app with a daily challenge, a streak counter, a path of 100 levels and a 12-week training plan for breaking a 50 average. You log each dart by tapping a dartboard or a scoring keypad; drills include Bob's 27, the 121 game, 100 at the 20s, a doubles circuit and 501 legs, with retests that track average, first nine and checkout rate. Dark dartboard colours of black, cream, red and green. Similar to darts training apps like DartStreak.">
+<meta name="claude:search" content="A personal darts practice app with a daily challenge, a streak counter, a path of 100 levels and a 12-week training plan for breaking a 50 average, and a log of match and session averages with a trend chart. You log each dart by tapping a dartboard or a scoring keypad; drills include Bob's 27, the 121 game, 100 at the 20s, a doubles circuit and 501 legs, with retests that track average, first nine and checkout rate. Dark dartboard colours of black, cream, red and green. Similar to darts training apps like DartStreak.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -46,6 +46,7 @@ nav button[aria-selected=true]{color:var(--ink);border-color:var(--red)}
 <nav><div class="in" role="tablist">
   <button role="tab" id="t-train" aria-selected="true">Train</button>
   <button role="tab" id="t-plan" aria-selected="false">Plan</button>
+  <button role="tab" id="t-log" aria-selected="false">Log</button>
   <button role="tab" id="t-levels" aria-selected="false">Levels</button>
   <button role="tab" id="t-stats" aria-selected="false">Stats</button>
 </div></nav>
@@ -107,6 +108,48 @@ nav button[aria-selected=true]{color:var(--ink);border-color:var(--red)}
   <div id="pSess"></div>
   <section class="card"><h3 style="font-size:24px">Retest results</h3><p class="mute" style="margin:4px 0 0;font-size:14px">Targets are the level of a 50-average player.</p><div class="scroll"><table id="pTable"></table></div></section>
   <section class="card"><h3 style="font-size:24px">Recent drills</h3><div id="pLog" style="margin-top:8px"></div></section>
+</main>
+
+<style>
+.lf{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}
+.lf label{display:grid;gap:4px;font-size:14px;color:var(--mute);font-weight:600}
+.lf .full{grid-column:1/-1}
+.lf input,.lf select,.lf textarea{font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px;min-height:44px;width:100%}
+.lf input:focus-visible,.lf select:focus-visible,.lf textarea:focus-visible{outline:3px solid var(--gold);outline-offset:1px}
+.k3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:10px}
+.k3 .big{font-size:38px}
+.k3 small{display:block;color:var(--mute);font-size:13px}
+.up{color:var(--green)}.down{color:var(--red)}
+#gChart{display:block;width:100%;height:210px;margin-top:10px}
+.ge{display:grid;grid-template-columns:64px minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px 0;border-top:1px solid var(--line);font-size:15px}
+.ge b{font-size:18px}
+.ge small{display:block;color:var(--mute)}
+.ge button{background:var(--bg);border:1px solid var(--line);padding:0 14px}
+</style>
+<main class="wrap" id="v-log" hidden>
+  <section class="card">
+    <h2 style="font-size:32px">Last 30 days</h2>
+    <div class="k3"><div><div class="big" id="gAvg">–</div><small id="gAvgD">average</small></div><div><div class="big" id="gF9">–</div><small id="gF9D">first nine</small></div><div><div class="big" id="gCo">–</div><small id="gN">checkout</small></div></div>
+    <svg id="gChart" role="img" aria-label="Average and first nine over your last 30 entries"></svg>
+  </section>
+  <section class="card">
+    <h3 style="font-size:24px" id="fTitle">Add a match or session</h3>
+    <form class="lf" id="gForm">
+      <label>Date<input type="date" id="fDate" required></label>
+      <label>Type<select id="fType"><option>Match</option><option>League</option><option>Practice session</option><option>Practice legs</option><option>Other</option></select></label>
+      <label>3-dart average<input type="number" id="fAvg" inputmode="decimal" step="0.01" min="0" max="180" placeholder="42.5"></label>
+      <label>First nine<input type="number" id="fF9" inputmode="decimal" step="0.01" min="0" max="180" placeholder="47"></label>
+      <label>Checkout %<input type="number" id="fCo" inputmode="decimal" step="0.1" min="0" max="100" placeholder="25"></label>
+      <label>Result<input type="text" id="fRes" placeholder="Won 3-1" maxlength="40"></label>
+      <label class="full">Notes<textarea id="fNote" rows="2" maxlength="300" placeholder="Opponent, venue, what went well"></textarea></label>
+      <div class="full row" style="margin-top:0"><button class="btn" type="submit" id="fSave">Add entry</button><button class="ghost" type="button" id="fCancel" hidden>Cancel</button><button class="ghost" type="button" id="fDel" hidden style="color:var(--red)">Delete</button></div>
+      <p class="full mute" id="fMsg" style="margin:0;font-size:14px" role="status"></p>
+    </form>
+  </section>
+  <section class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h3 style="font-size:24px">All entries</h3><button class="ghost" id="gCsv" type="button">Copy as CSV</button></div>
+    <div id="gList" style="margin-top:8px"></div>
+  </section>
 </main>
 
 <style>
@@ -216,8 +259,8 @@ function daily(){const h=hash(today()),tier=Math.floor((st.level-1)/5)+((h>>>4)%
 const KEY='darts-daily-v1';
 const fresh=()=>({v:1,level:1,cleared:{},streak:0,best:0,last:'',done:{},dd:{},
   stats:{darts:0,acc:{S:{a:0,h:0},D:{a:0,h:0},T:{a:0,h:0},B:{a:0,h:0}},co:{a:0,h:0},nb:{},days:{}},
-  plan:{start:'',target:20,done:{},rt:{},log:[],c121:121}});
-function norm(o){const f=fresh();if(!o||typeof o!=='object')return f;const s={...f,...o};s.stats={...f.stats,...(o.stats||{})};s.stats.acc={...f.stats.acc,...(s.stats.acc||{})};s.plan={...f.plan,...(o.plan||{})};s.dd=s.dd||{};return s}
+  plan:{start:'',target:20,done:{},rt:{},log:[],c121:121},games:[]});
+function norm(o){const f=fresh();if(!o||typeof o!=='object')return f;const s={...f,...o};s.stats={...f.stats,...(o.stats||{})};s.stats.acc={...f.stats.acc,...(s.stats.acc||{})};s.plan={...f.plan,...(o.plan||{})};s.dd=s.dd||{};s.games=Array.isArray(o.games)?o.games:[];return s}
 let st=fresh();
 try{st=norm(JSON.parse(localStorage.getItem(KEY)))}catch(e){}
 let docRef=null,dbReady=false,saving=false,again=false;
@@ -418,6 +461,7 @@ function finishDrill(){
   const r=DR[S.key].result(S.ds),p=st.plan,c=S.ctx||{};
   logDarts(S.darts.length);
   p.log.push({d:today(),name:DR[S.key].name(S.cfg),line:r.line});if(p.log.length>300)p.log.splice(0,p.log.length-300);
+  if(S.key==='leg')st.games.push({id:Date.now(),d:today(),type:'Practice legs',avg:r.avg,f9:r.f9,co:r.co,res:S.ds.legs.length+(S.ds.legs.length>1?' legs':' leg'),note:DR.leg.name(S.cfg),auto:1});
   if(S.key==='c121')p.c121=S.ds.t;
   if(S.key==='bed')p.target=r.pick;
   if(c.w&&r.pass!==false){const w=p.done[c.w]||(p.done[c.w]={});(w[c.s]||(w[c.s]={}))[c.i]=r.line}
@@ -502,15 +546,68 @@ function renderAll(){
   const days=Array.from({length:14},(_,k)=>s.days[daysAgo(13-k)]||0),mx=Math.max(1,...days);
   $('sHist').innerHTML=days.map((v,k)=>`<div style="height:${100*v/mx}%" title="${daysAgo(13-k)}: ${v} darts"></div>`).join('');
   $('hFrom').textContent=shortDate(daysAgo(13));
-  renderPlan();
+  renderPlan();renderLog();
 }
-function show(t){tab=t;['train','plan','levels','stats'].forEach(x=>{$('v-'+x).hidden=x!==t;$('t-'+x).setAttribute('aria-selected',x===t)});window.scrollTo(0,0);snap()}
+function show(t){tab=t;['train','plan','log','levels','stats'].forEach(x=>{$('v-'+x).hidden=x!==t;$('t-'+x).setAttribute('aria-selected',x===t)});window.scrollTo(0,0);snap()}
+
+/* ---------- log ---------- */
+let editId=null,delArm=false;
+const num=v=>v===''||v==null||isNaN(+v)?null:Math.round(+v*100)/100;
+const sorted=()=>st.games.slice().sort((a,b)=>a.d<b.d?-1:a.d>b.d?1:a.id-b.id);
+const mean=(a,f)=>{const v=a.map(f).filter(x=>x!=null);return v.length?Math.round(sum(v,x=>x)/v.length*10)/10:null};
+function renderLog(){
+  const t30=daysAgo(29),t60=daysAgo(59),cur=st.games.filter(g=>g.d>=t30),prev=st.games.filter(g=>g.d>=t60&&g.d<t30);
+  const kp=(id,f,lab,unit)=>{const a=mean(cur,f),b=mean(prev,f);$(id).textContent=a==null?'–':a+(unit||'');
+    const el=$(id+'D');if(!el)return;if(a!=null&&b!=null){const dlt=Math.round((a-b)*10)/10;el.innerHTML=lab+' <span class="'+(dlt>=0?'up':'down')+'">'+(dlt>=0?'+':'')+dlt+' vs prior 30</span>'}else el.textContent=lab};
+  kp('gAvg',g=>g.avg,'average');kp('gF9',g=>g.f9,'first nine');kp('gCo',g=>g.co,'','%');
+  $('gN').textContent='checkout · '+cur.length+' entr'+(cur.length===1?'y':'ies');
+  const L=sorted().reverse();
+  $('gList').innerHTML=L.length?L.map(g=>`<div class="ge"><span class="mute">${esc(shortDate(g.d))}</span><div><b>${g.avg!=null?esc(g.avg):'–'}</b> avg${g.f9!=null?' · '+esc(g.f9)+' first nine':''}${g.co!=null?' · '+esc(g.co)+'% out':''}<small>${esc(g.type)}${g.res?' · '+esc(g.res):''}${g.note?' · '+esc(g.note):''}</small></div><button type="button" data-g="${g.id}">Edit</button></div>`).join(''):'<p class="mute" style="margin:0">No entries yet. Add a match above, or finish a 501 leg in the plan.</p>';
+  drawChart();
+}
+function drawChart(){
+  const svg=$('gChart');if(!svg||$('v-log').hidden)return;
+  const W=Math.max(280,svg.clientWidth||340),H=210,g=sorted().filter(x=>x.avg!=null||x.f9!=null).slice(-30);
+  svg.setAttribute('viewBox','0 0 '+W+' '+H);
+  if(g.length<2){svg.innerHTML=`<text x="${W/2}" y="${H/2}" text-anchor="middle" fill="currentColor" opacity=".6" font-size="14">Add two or more entries to see your trend</text>`;return}
+  const vs=g.flatMap(x=>[x.avg,x.f9]).filter(v=>v!=null),lo=Math.floor(Math.min(...vs)/5)*5,hi=Math.max(lo+10,Math.ceil(Math.max(...vs)/5)*5);
+  const L0=34,R0=W-86,X=i=>L0+i*(R0-L0)/(g.length-1),Y=v=>12+(H-40)*(1-(v-lo)/(hi-lo));
+  let h='';for(let v=lo;v<=hi;v+=5)h+=`<line x1="${L0}" x2="${R0}" y1="${Y(v)}" y2="${Y(v)}" stroke="currentColor" opacity=".12"/><text x="${L0-6}" y="${Y(v)+4}" text-anchor="end" font-size="12" fill="currentColor" opacity=".6">${v}</text>`;
+  h+=`<text x="${L0}" y="${H-6}" font-size="12" fill="currentColor" opacity=".6">${esc(shortDate(g[0].d))}</text><text x="${R0}" y="${H-6}" text-anchor="end" font-size="12" fill="currentColor" opacity=".6">${esc(shortDate(g.at(-1).d))}</text>`;
+  const line=(f,c)=>{const pts=g.map((x,i)=>x[f]!=null?[X(i),Y(x[f])]:null).filter(Boolean);if(!pts.length)return null;h+=`<polyline points="${pts.map(p=>p.map(n=>n.toFixed(1)).join(',')).join(' ')}" fill="none" stroke="${c}" stroke-width="2.5" stroke-linejoin="round"/>`+pts.map(p=>`<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="3" fill="${c}"/>`).join('');return pts.at(-1)};
+  const a=line('avg','#d4322c'),b=line('f9','#c98a00');
+  let ya=a&&a[1],yb=b&&b[1];if(a&&b&&Math.abs(ya-yb)<16){if(ya<yb){ya-=8;yb+=8}else{ya+=8;yb-=8}}
+  if(a)h+=`<text x="${R0+8}" y="${ya+4}" font-size="13" font-weight="600" fill="#d4322c">Average</text>`;
+  if(b)h+=`<text x="${R0+8}" y="${yb+4}" font-size="13" font-weight="600" fill="#c98a00">First nine</text>`;
+  svg.innerHTML=h;
+}
+const chartRO=new ResizeObserver(()=>drawChart());chartRO.observe($('gChart'));
+function resetForm(){editId=null;delArm=false;$('gForm').reset();$('fDate').value=today();$('fTitle').textContent='Add a match or session';$('fSave').textContent='Add entry';$('fCancel').hidden=true;$('fDel').hidden=true;$('fDel').textContent='Delete'}
+function loadForm(g){editId=g.id;$('fDate').value=g.d;$('fType').value=g.type;$('fAvg').value=g.avg??'';$('fF9').value=g.f9??'';$('fCo').value=g.co??'';$('fRes').value=g.res||'';$('fNote').value=g.note||'';
+  $('fTitle').textContent='Edit entry';$('fSave').textContent='Save changes';$('fCancel').hidden=false;$('fDel').hidden=false;$('fMsg').textContent='';$('gForm').scrollIntoView({behavior:'smooth',block:'center'})}
+$('gForm').addEventListener('submit',e=>{e.preventDefault();
+  const g={d:$('fDate').value||today(),type:$('fType').value,avg:num($('fAvg').value),f9:num($('fF9').value),co:num($('fCo').value),res:$('fRes').value.trim(),note:$('fNote').value.trim()};
+  if(g.avg==null&&g.f9==null&&g.co==null&&!g.res){$('fMsg').textContent='Add at least an average, first nine, checkout or result.';return}
+  if([g.avg,g.f9].some(v=>v!=null&&(v<0||v>180))||(g.co!=null&&(g.co<0||g.co>100))){$('fMsg').textContent='Averages run from 0 to 180 and checkout from 0 to 100%.';return}
+  if(editId){const o=st.games.find(x=>x.id===editId);if(o){Object.assign(o,g);delete o.auto}$('fMsg').textContent='Entry updated.'}
+  else{st.games.push({id:Date.now(),...g});$('fMsg').textContent='Entry added.'}
+  if(st.games.length>1000)st.games=sorted().slice(-1000);
+  save();resetForm();renderLog();snap()});
+$('fCancel').onclick=()=>{resetForm();$('fMsg').textContent='';snap()};
+$('fDel').onclick=()=>{if(!delArm){delArm=true;$('fDel').textContent='Tap again to delete';return}
+  st.games=st.games.filter(x=>x.id!==editId);save();resetForm();$('fMsg').textContent='Entry deleted.';renderLog();snap()};
+$('gList').onclick=e=>{const b=e.target.closest('[data-g]');if(b){const g=st.games.find(x=>x.id===+b.dataset.g);if(g)loadForm(g)}};
+$('gCsv').onclick=async()=>{const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
+  const csv=['date,type,average,first_nine,checkout_pct,result,notes'].concat(sorted().map(g=>[g.d,q(g.type),g.avg??'',g.f9??'',g.co??'',q(g.res),q(g.note)].join(','))).join('\n');
+  try{await navigator.clipboard.writeText(csv);$('gCsv').textContent='Copied'}catch(err){$('gCsv').textContent='Copy failed'}setTimeout(()=>$('gCsv').textContent='Copy as CSV',2000)};
+['fDate','fType','fAvg','fF9','fCo','fRes','fNote'].forEach(i=>$(i).addEventListener('input',()=>snap()));
+$('fDate').value=today();
 
 /* ---------- events ---------- */
 $('nums').innerHTML=Array.from({length:20},(_,i)=>`<button data-n="${i+1}">${i+1}</button>`).join('');
 if(location.pathname.includes('/darts-daily/'))$('toOche').hidden=false;
 drawBoard();
-['train','plan','levels','stats'].forEach(x=>$('t-'+x).onclick=()=>show(x));
+['train','plan','log','levels','stats'].forEach(x=>$('t-'+x).onclick=()=>{show(x);if(x==='log')drawChart()});
 $('dGo').onclick=()=>start(daily(),'daily');
 $('lGo').onclick=()=>start(LEVELS[st.level-1],'level',st.level);
 $('lAll').onclick=()=>show('levels');
@@ -539,8 +636,10 @@ $('board').addEventListener('click',e=>{const sv=$('board'),pt=sv.createSVGPoint
   const q=pt.matrixTransform(sv.getScreenCTM().inverse());throwDart(hitAt(q.x,q.y),[q.x,q.y]);setMult(1)});
 
 /* keep an in-progress challenge or drill across page updates */
-function snap(){try{window.claude?.hot?.snapshot(()=>({tab,S:S&&{mode:S.mode,ch:S.ch,kind:S.kind,lvl:S.lvl,key:S.key,cfg:S.cfg,ctx:S.ctx,darts:S.darts}}))}catch(e){}}
+function snap(){try{window.claude?.hot?.snapshot(()=>({tab,editId,form:['fDate','fType','fAvg','fF9','fCo','fRes','fNote'].map(i=>$(i).value),S:S&&{mode:S.mode,ch:S.ch,kind:S.kind,lvl:S.lvl,key:S.key,cfg:S.cfg,ctx:S.ctx,darts:S.darts}}))}catch(e){}}
 function boot(d){renderAll();if(d?.tab&&$('v-'+d.tab))show(d.tab);
+  if(Array.isArray(d?.form)){const ids=['fDate','fType','fAvg','fF9','fCo','fRes','fNote'];d.form.forEach((v,i)=>{if(typeof v==='string')$(ids[i]).value=v});if(d.editId&&st.games.some(x=>x.id===d.editId)){editId=d.editId;$('fTitle').textContent='Edit entry';$('fSave').textContent='Save changes';$('fCancel').hidden=false;$('fDel').hidden=false}}
+  drawChart();
   if(d?.S&&(d.S.mode!=='drill'||DR[d.S.key])){S={...d.S,mode:d.S.mode||'ch'};replay();$('play').hidden=false;document.body.style.overflow='hidden';drawPlay();if(isDone())showRes()}snap()}
 const h=window.claude?.hot;if(h?.ready)h.ready(boot);else boot(h?.data??{});
 }
